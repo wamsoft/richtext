@@ -255,6 +255,15 @@ float ParagraphLayout::getRunWidth(size_t start, size_t end) const {
     return width;
 }
 
+float ParagraphLayout::getTotalHeight() const {
+    if (linePitch_ <= 0.0f || lines_.empty()) return totalHeight_;
+    float bottom = 0.0f;
+    for (size_t i = 0; i < lines_.size(); ++i) {
+        bottom = std::max(bottom, -lines_[0].ascent + linePitch_ * static_cast<float>(i) + lines_[i].descent);
+    }
+    return bottom;
+}
+
 ParagraphLayout::RenderPosition ParagraphLayout::getLinePosition(
     size_t lineIndex,
     float rectX, float rectY,
@@ -288,7 +297,9 @@ ParagraphLayout::RenderPosition ParagraphLayout::getLinePosition(
 
     // 垂直位置の計算（lineIndex までの累積高さ）
     float yOffset = 0;
-    for (size_t i = 0; i <= lineIndex; ++i) {
+    if (linePitch_ > 0.0f) {
+        yOffset = -lines_[0].ascent + linePitch_ * static_cast<float>(lineIndex);
+    } else for (size_t i = 0; i <= lineIndex; ++i) {
         if (i > 0) {
             yOffset += lineSpacing_;
         }
@@ -304,10 +315,10 @@ ParagraphLayout::RenderPosition ParagraphLayout::getLinePosition(
         pos.y = rectY + yOffset;
         break;
     case VAlign::Middle:
-        pos.y = rectY + (rectHeight - totalHeight_) / 2.0f + yOffset;
+        pos.y = rectY + (rectHeight - getTotalHeight()) / 2.0f + yOffset;
         break;
     case VAlign::Bottom:
-        pos.y = rectY + rectHeight - totalHeight_ + yOffset;
+        pos.y = rectY + rectHeight - getTotalHeight() + yOffset;
         break;
     }
 

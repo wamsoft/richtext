@@ -27,6 +27,7 @@ void StyledLayout::layout(const std::u16string& text,
     timingsResolved_ = false;
     placements_.clear();
     placementStyles_.clear();
+    lines_.clear();
     bounds_ = Bounds();
 
     hAlign_ = hAlign;
@@ -71,6 +72,7 @@ void StyledLayout::layout(const std::u16string& text,
     // パラグラフレイアウト（行分割）
     // 0 も設定する (使い回したときに前回の行間が残らないように)
     para_.setLineSpacing(lineSpacing);
+    para_.setLinePitch(linePitch_);
     if (!parsed_.styleRuns.empty()) {
         para_.layout(parsed_.plainText, maxWidth, parsed_.styleRuns);
     } else {
@@ -230,6 +232,7 @@ void StyledLayout::buildHorizontalPlacements() {
         }
 
         const ParagraphLayout::LineInfo& lineInfo = para_.getLine(ll.lineIdx);
+        lines_.push_back({startX, pos.y, ll.totalWidth, lineInfo.startIndex, lineInfo.endIndex});
         float curX = startX;
         for (const auto& sl : ll.segments) {
             float drawY = pos.y + sl.yOffset;
@@ -349,6 +352,7 @@ void StyledLayout::buildHorizontalPlacements() {
 }
 
 void StyledLayout::layoutVertical(const TextStyle& defaultStyle, float lineSpacing) {
+    if (linePitch_ > 0.0f) lineSpacing = linePitch_ - defaultStyle.fontSize;
     // ルビ・縦中横を注記にする
     std::vector<vertical::InlineAnnotation> annotations;
     for (const auto& rb : parsed_.rubies) {

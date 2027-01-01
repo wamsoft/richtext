@@ -10,6 +10,7 @@
 #include "richtext/TextBlock.hpp"
 
 #include "richtext/Appearance.hpp"
+#include "richtext/FontBackend.hpp"
 #include "richtext/FontManager.hpp"
 #include "richtext/StyledLayout.hpp"
 #include "richtext/TextStyle.hpp"
@@ -65,6 +66,44 @@ std::u16string Utf8ToUtf16(const std::string &s)
 
 /// 1 行モードで折り返さないための幅
 const float LINE_MAX_WIDTH = 100000.0f;
+
+/**
+ * 文字セルを倍率 k で描くための値一式。大きさを持つものすべてに倍率を掛けて、大きい文字として描く
+ * （画像を後で拡大縮小しないので、縁取りも文字も劣化しない）。描き終わった画像の大きさが同じなら
+ * セルの鍵も同じになり、別の倍率で組んだものともセルを共有できる
+ */
+struct ScaledPlacement {
+  StyledLayout::GlyphPlacement placement;
+  TextStyle style;
+  Appearance appearance;
+
+  ScaledPlacement(const StyledLayout::GlyphPlacement &pl, const TextStyle &st, const Appearance &app, float k)
+    : placement(pl), style(st)
+  {
+    placement.glyph.fontSize *= k;
+    placement.glyph.advance *= k;
+    for (auto &d : placement.decorations) {
+      d.x *= k;
+      d.y *= k;
+      d.width *= k;
+      d.height *= k;
+    }
+    style.fontSize *= k;
+    for (DrawStyle ds : app.getStyles()) {
+      ds.offsetX *= k;
+      ds.offsetY *= k;
+      if (ds.type == DrawStyle::Type::Stroke) {
+        ds.strokeWidth *= k;
+        appearance.addStroke(ds);
+      } else {
+        appearance.addFill(ds);
+      }
+    }
+  }
+};
+
+/// 正の有限な倍率だけを受ける
+float ValidScale(float v) { return (v > 0.0f && std::isfinite(v)) ? v : 1.0f; }
 
 /// 改行を \n にそろえる
 std::string NormalizeNewline(const std::string &s)
@@ -266,7 +305,10 @@ struct FontSet::Impl {
     mutable std::mutex stateMutex;  ///< state の差し替えを守る
     std::shared_ptr<const State> state = std::make_shared<State>();
 
-    Impl() {
+    const std::shared_ptr<FontBackend> backend;     ///< ホストの機構。無ければ既定のもの
+
+    explicit Impl(std::shared_ptr<FontBackend> b) : backend(std::move(b)) {
+        if (backend) manager.setFontBackend(backend);
         installLoader();
     }
 
@@ -305,11 +347,15 @@ struct FontSet::Impl {
     }
 };
 
-FontSet::FontSet() : impl_(new Impl()) {}
+FontSet::FontSet(std::shared_ptr<FontBackend> backend) : impl_(new Impl(std::move(backend))) {}
 FontSet::~FontSet() = default;
 
 std::shared_ptr<FontSet> FontSet::create() {
-    return std::shared_ptr<FontSet>(new FontSet());
+    return create(nullptr);
+}
+
+std::shared_ptr<FontSet> FontSet::create(std::shared_ptr<FontBackend> backend) {
+    return std::shared_ptr<FontSet>(new FontSet(std::move(backend)));
 }
 
 void FontSet::setLoader(FontByteLoader loader) {
@@ -324,7 +370,7 @@ bool FontSet::addFont(const std::string& name, const std::string& path, int face
 }
 
 bool FontSet::addFont(const std::string& name, FontBytes bytes, int faceIndex) {
-    if (!bytes || bytes->empty()) return false;
+    if (!bytes || bytes->empty() || impl_->backend) return false;
     Impl::Source& src = *impl_->source;
     std::string path;
     {
@@ -371,6 +417,7 @@ uint32_t FontSet::revision() const { return impl_->current()->revision; }
 
 void FontSet::clear() {
     impl_->manager.terminate();
+    if (impl_->backend) impl_->manager.setFontBackend(impl_->backend);
     impl_->installLoader();
     setLoader(nullptr);
     impl_->publish([](Impl::State& s) {
@@ -419,6 +466,8 @@ struct TextBlock::Impl {
   std::vector<float> ordinalTime; ///< 序数 → CalcShowCount 用の時間
   int charCount = 0;
   float width = 0.0f, height = 0.0f, totalDelay = 0.0f;
+  float textScale = 1.0f, renderScale = 1.0f;
+  std::vector<BlockLine> lines;
   bool valid = false;
   bool unsupported = false;
   std::shared_ptr<FontSet> fonts;
@@ -434,6 +483,8 @@ struct TextBlock::Impl {
     ordinalTime.clear();
     charCount = 0;
     width = height = totalDelay = 0.0f;
+    textScale = renderScale = 1.0f;
+    lines.clear();
     valid = false;
     unsupported = false;
   }
@@ -452,6 +503,7 @@ uint32_t TextBlock::fontRevision() const { return impl_->fontRevision; }
 int TextBlock::charCount() const { return impl_->charCount; }
 float TextBlock::textWidth() const { return impl_->width; }
 float TextBlock::textHeight() const { return impl_->height; }
+const std::vector<BlockLine>& TextBlock::lines() const { return impl_->lines; }
 float TextBlock::totalDelay() const { return impl_->totalDelay; }
 bool TextBlock::hasUnsupportedFeatures() const { return impl_->unsupported; }
 
@@ -459,6 +511,9 @@ bool TextBlock::hasUnsupportedFeatures() const { return impl_->unsupported; }
  * 組む。文字の位置は StyledLayout::getPlacements() (本文・ルビ・縦組みの注記を含む最終位置)、
  * 文字セルは TextureAtlas::rasterizeGlyphCell() / makeKey() で作る (下線・取り消し線も
  * 文字ごとに切ってセルに描き込まれる)。
+ *
+ * textScale は、枠を 1/textScale 倍にして等倍で組み、できた座標と画像の倍率で戻す。タグの中の
+ * 大きさも含めて、すべてに同じ倍率が掛かる。組んだ座標は、公開する値にするとき textScale を掛ける。
  */
 bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval)
 {
@@ -493,6 +548,12 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
   const bool vertical = writingMode != 0;
   // 縦組みは常に矩形として組む
   const bool lineMode = (p.mode == Line) && ! vertical;
+  const bool useAdvance = p.alignBasis == AlignAdvance || (lineMode && p.measureOnly);
+
+  const float textScale = im.textScale = ValidScale(p.textScale);
+  im.renderScale = ValidScale(p.renderScale);
+  const float cellScale = im.renderScale * textScale;     // 組んだ座標 → 画像の画素
+  const float boxWidth = p.width / textScale, boxHeight = p.height / textScale;
 
   // 文章の向き (横書きだけ)。ltr / rtl は段落の向きを固定し、rtl は左右の揃えを入れ替える
   const int direction = vertical ? 0 : p.direction;
@@ -508,6 +569,7 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
   im.layout.setBreakStrategy(static_cast<ParagraphLayout::BreakStrategy>(
     std::max(0, std::min(2, p.breakStrategy))));
   im.layout.setWritingMode(static_cast<StyledLayout::WritingMode>(writingMode));
+  im.layout.setLinePitch(p.linePitch);
 
   const std::u16string body = Utf8ToUtf16(NormalizeNewline(ExpandEval(text, eval)));
   if (lineMode) {
@@ -517,7 +579,7 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
                      styles, appearances, p.lineSpacing);
   } else {
     // 矩形: 枠・揃え・行間をそのまま渡す
-    im.layout.layout(body, p.width, p.height,
+    im.layout.layout(body, boxWidth, boxHeight,
                      static_cast<ParagraphLayout::HAlign>(hAlign),
                      static_cast<ParagraphLayout::VAlign>(std::max(0, std::min(2, p.vAlign))),
                      styles, appearances, p.lineSpacing);
@@ -540,12 +602,22 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
       continue;
     const TextStyle &style = im.layout.getPlacementStyle(pl);
     const Appearance &app = im.layout.getPlacementAppearance(pl);
+    if (pl.kind == Placement::Kind::Base)
+      baseIndices.push_back(pl.charIndex);
+    if (p.measureOnly)
+      continue;
+    std::unique_ptr<ScaledPlacement> scaled;
+    if (cellScale != 1.0f)
+      scaled.reset(new ScaledPlacement(pl, style, app, cellScale));
+    const Placement &cellPl = scaled ? scaled->placement : pl;
+    const TextStyle &cellStyle = scaled ? scaled->style : style;
+    const Appearance &cellApp = scaled ? scaled->appearance : app;
     Impl::Glyph rec;
-    rec.key = TextureAtlas::makeKey(pl, style, app);
+    rec.key = TextureAtlas::makeKey(cellPl, cellStyle, cellApp);
     auto found = im.images.find(rec.key);
     if (found == im.images.end()) {
       auto image = std::make_shared<CellImage>();
-      if (TextureAtlas::rasterizeGlyphCell(pl, style, app, image->cell)) {
+      if (TextureAtlas::rasterizeGlyphCell(cellPl, cellStyle, cellApp, image->cell)) {
         for (uint32_t px : image->cell.pixels) {
           if (px >> 24) {
             image->empty = false;
@@ -560,12 +632,10 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
     rec.penX = pl.glyph.x;
     rec.penY = pl.glyph.y;
     rec.ordinal = static_cast<int>(pl.charIndex); // 後で序数に置き換える
-    if (pl.kind == Placement::Kind::Base)
-      baseIndices.push_back(pl.charIndex);
     if (! rec.image->empty) {
       const auto &c = rec.image->cell;
-      const float l = rec.penX + c.offsetX, t = rec.penY + c.offsetY;
-      const float r = l + c.width, b = t + c.height;
+      const float l = rec.penX + c.offsetX / cellScale, t = rec.penY + c.offsetY / cellScale;
+      const float r = l + c.width / cellScale, b = t + c.height / cellScale;
       if (! hasInk) {
         inkL = l; inkT = t; inkR = r; inkB = b;
         hasInk = true;
@@ -577,20 +647,31 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
     im.glyphs.push_back(rec);
   }
 
-  if (lineMode) {
+  auto alignLine = [&](float w) {
+    if (boxWidth <= 0)
+      return 0.0f;
+    return hAlign == AlignCenter ? (boxWidth - w) * 0.5f : hAlign == AlignRight ? boxWidth - w : 0.0f;
+  };
+  const auto &lines = im.layout.getLines();
+  std::vector<float> lineShift(lines.size(), 0.0f);       // 1 行モードで揃えるための横のずれ
+  if (lineMode && useAdvance) {
+    // 送り幅を、行ごとに枠の幅に対して揃える
+    for (size_t i = 0; i < lines.size(); i++)
+      lineShift[i] = alignLine(lines[i].advance) - lines[i].left;
+    for (auto &rec : im.glyphs) {
+      size_t i = 0;
+      while (i + 1 < lines.size() && static_cast<size_t>(rec.ordinal) >= lines[i + 1].charStart)
+        i++;
+      if (i < lines.size())
+        rec.penX += lineShift[i];
+    }
+  } else if (lineMode) {
     // 描いた範囲の幅を枠の幅 (width > 0 のとき) に対して揃える。縦は枠の上端
     const float inkW = hasInk ? inkR - inkL : 0.0f;
-    float x = 0.0f;
-    if (p.width > 0) {
-      switch (hAlign) {
-      case AlignCenter: x = (p.width - inkW) * 0.5f; break;
-      case AlignRight:  x = p.width - inkW; break;
-      default: break;
-      }
-    }
-    const float dx = x - (hasInk ? inkL : 0.0f);
+    const float dx = alignLine(inkW) - (hasInk ? inkL : 0.0f);
     for (auto &rec : im.glyphs)
       rec.penX += dx;
+    lineShift.assign(lines.size(), dx);
     im.width = inkW;
     im.height = hasInk ? inkB - inkT : 0.0f;
   } else {
@@ -598,6 +679,14 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
     im.width = bounds.width;
     im.height = bounds.height;
   }
+  if (useAdvance && ! vertical) {
+    im.width = 0.0f;
+    for (const auto &ln : lines)
+      im.width = std::max(im.width, ln.advance);
+    im.height = im.layout.getTextHeight();
+  }
+  im.width *= textScale;
+  im.height *= textScale;
 
   // 本文の UTF-16 位置 → 論理文字の序数。ルビ・注記は親文字の序数を使う
   std::sort(baseIndices.begin(), baseIndices.end());
@@ -606,6 +695,20 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
   for (auto &rec : im.glyphs) {
     auto it = std::upper_bound(baseIndices.begin(), baseIndices.end(), static_cast<size_t>(rec.ordinal));
     rec.ordinal = (it == baseIndices.begin()) ? 0 : static_cast<int>(it - baseIndices.begin()) - 1;
+  }
+
+  auto ordinalAt = [&](size_t index) {    // index より前にある論理文字の数
+    return static_cast<int>(std::lower_bound(baseIndices.begin(), baseIndices.end(), index) - baseIndices.begin());
+  };
+  for (size_t i = 0; i < lines.size(); i++) {
+    const auto &ln = lines[i];
+    BlockLine out;
+    out.baselineY = ln.baseline * textScale;
+    out.left = (ln.left + lineShift[i]) * textScale;
+    out.advance = ln.advance * textScale;
+    out.charBegin = ordinalAt(ln.charStart);
+    out.charEnd = ordinalAt(ln.charEnd);
+    im.lines.push_back(out);
   }
 
   // 表示タイミング
@@ -830,8 +933,10 @@ void TextBlock::quads(const GlyphAtlas &atlas, int count,
     q.srcY = c.y;
     q.srcW = c.w;
     q.srcH = c.h;
-    q.dstX = rec.penX + c.offX;
-    q.dstY = rec.penY + c.offY;
+    q.dstX = rec.penX * im.textScale + c.offX / im.renderScale;
+    q.dstY = rec.penY * im.textScale + c.offY / im.renderScale;
+    q.dstW = c.w / im.renderScale;
+    q.dstH = c.h / im.renderScale;
     q.displayIndex = displayIndex++;
     q.charIndex = rec.ordinal;
     q.delayMs = im.ordinalDelay.empty() ? -1 : im.ordinalDelay[rec.ordinal];

@@ -99,7 +99,7 @@ endif()
 # richtext/TextBlock.hpp は標準 C++ だけで閉じている。
 #------------------------------------------------------------------------------
 
-add_library(richtext_atlas STATIC src/TextBlock.cpp)
+add_library(richtext_atlas STATIC src/TextBlock.cpp src/TextService.cpp)
 target_link_libraries(richtext_atlas PUBLIC richtext_lib)
 target_compile_features(richtext_atlas PUBLIC cxx_std_17)
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -159,6 +159,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_link_libraries(sample_atlas PRIVATE richtext_atlas)
     add_executable(test_threads test/test_threads.cpp)
     target_link_libraries(test_threads PRIVATE richtext_atlas Threads::Threads)
+    # 行送り・倍率・寸法・行の情報と、共有インターフェースのテスト（引数はフォントファイル）
+    add_executable(test_service test/test_service.cpp)
+    target_link_libraries(test_service PRIVATE richtext_atlas)
 
     if(RICHTEXT_PDF)
         add_executable(sample_vertical_pdf sample/sample_vertical_pdf.cpp)

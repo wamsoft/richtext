@@ -32,6 +32,7 @@
 namespace richtext {
 
 class GlyphAtlas;
+class FontBackend;
 
 //------------------------------------------------------------------------------
 // フォント
@@ -54,6 +55,9 @@ using FontByteLoader = std::function<FontBytes(const std::string& path)>;
 class FontSet {
 public:
     static std::shared_ptr<FontSet> create();
+    /// フォントの実体をホストの機構 (FontBackend.hpp) から取る組。addFont の path は openFace の key
+    /// になる。メモリ上のフォントは登録できない。スレッドの制約はその機構に従う
+    static std::shared_ptr<FontSet> create(std::shared_ptr<FontBackend> backend);
     ~FontSet();
 
     FontSet(const FontSet&) = delete;
@@ -88,7 +92,7 @@ public:
 
 private:
     friend class TextBlock;
-    FontSet();
+    explicit FontSet(std::shared_ptr<FontBackend> backend);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
@@ -128,14 +132,24 @@ struct BlockStyle {
 struct GlyphQuad {
     int page = 0;                           ///< アトラスのページ番号
     int srcX = 0, srcY = 0, srcW = 0, srcH = 0; ///< ページ内の矩形（ピクセル）
-    float dstX = 0.0f, dstY = 0.0f;         ///< 枠の左上から見たセルの左上。大きさは srcW x srcH
+    float dstX = 0.0f, dstY = 0.0f;         ///< 枠の左上から見たセルの左上（論理座標）
+    float dstW = 0.0f, dstH = 0.0f;         ///< 描く大きさ（論理座標）。srcW / renderScale
     int displayIndex = 0;                   ///< 出力順
     int charIndex = 0;                      ///< 論理文字の序数（0 .. charCount()-1）
     int delayMs = -1;                       ///< 表示開始時刻。時間の指定が無ければ -1
 };
 
+/// 横書きの 1 行。座標は枠の左上から
+struct BlockLine {
+    float baselineY = 0.0f;
+    float left = 0.0f;
+    float advance = 0.0f;                   ///< 送り幅（絵の幅ではない。行末の空白を含む）
+    int charBegin = 0, charEnd = 0;         ///< 論理文字の序数の範囲。charEnd は含まない
+};
+
 class TextBlock {
 public:
+    enum AlignBasis { AlignInk = 0, AlignAdvance = 1 };
     enum Mode { Line = 0, Box = 1 };
     enum HAlign { AlignLeft = 0, AlignCenter = 1, AlignRight = 2, AlignJustify = 3 };
     enum VAlign { AlignTop = 0, AlignMiddle = 1, AlignBottom = 2 };
@@ -154,6 +168,20 @@ public:
         std::vector<std::string> fontChain; ///< 空なら FontSet::defaultChain()
         std::string locale;                 ///< "ja_JP" 等
         std::map<std::string, BlockStyle> styles; ///< "default" が地の文
+
+        /// 1 なら、Line の横揃えに絵の幅でなく送り幅を使う（行ごとに揃える）。textWidth() /
+        /// textHeight() も、どのモードでも、絵の範囲でなく行の送り幅の最大と行の高さになる
+        int alignBasis = AlignInk;
+        /// 行送り（ベースラインから次のベースラインまで）。0 以下ならフォントの行の高さ + lineSpacing。
+        /// 正なら lineSpacing は使わない。1 行目の位置は変わらない。縦書きでは列送り
+        float linePitch = 0.0f;
+        /// 文字の画像を作る倍率。改行や座標は変わらず、画像だけが細かくなる
+        float renderScale = 1.0f;
+        /// 文字の倍率（枠に収める縮小用）。タグの中で指定した大きさ、縁取り、影、行送りにも掛かり、
+        /// 改行をやり直す。枠の大きさには掛からない
+        float textScale = 1.0f;
+        /// 寸法だけを求め、画像を作らない。矩形は 1 つも出ない。Line でも送り幅で揃える
+        bool measureOnly = false;
     };
 
     /// <eval name=...> の値。無ければ false を返す（alt 属性、それも無ければ空になる）。
@@ -179,6 +207,8 @@ public:
     int charCount() const;
     float textWidth() const;
     float textHeight() const;
+    /// 行の一覧。縦書きでは空
+    const std::vector<BlockLine>& lines() const;
     float totalDelay() const;               ///< 全文字が出るまでの時間 (ms)
     /// 描けないもの（<graph>）を使っているか
     bool hasUnsupportedFeatures() const;

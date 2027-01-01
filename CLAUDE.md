@@ -64,6 +64,7 @@ make build BUILD_TYPE=Debug            # デバッグビルド
 フォント管理層       src/FontFace.cpp        FontBackend ↔ minikin 橋渡し
                      src/FontManager.cpp     フォント登録・登録表の管理（スレッドの規則は 設計.md 4.1）
 描画用コア           src/TextBlock.cpp       組版結果をアトラスと矩形で渡す（任意ターゲット richtext_atlas）
+                     src/TextService.cpp     その機能を別のバイナリへ渡す共有インターフェース（TextService.h）
 グリフ供給層         include/richtext/FontBackend.hpp   差し替え口（抽象）
                      src/GlyphwareBackend.cpp          既定実装（glyphware 直リンク）
 ```
@@ -180,6 +181,7 @@ HarfBuzz を直接叩く。
 - `richtext_atlas` — 描画用コア（任意ターゲット。組版結果をアトラス画像と矩形で渡す）
 - `sample_atlas.exe` — 描画用コアの最小のサンプル
 - `test_threads.exe` — 複数スレッドのテスト（引数にフォントファイルを渡す）
+- `test_service.exe` — 行送り・倍率・寸法と共有インターフェースのテスト（引数にフォントファイルを渡す）
 - `richtext_pdf` — PDF 出力の静的ライブラリ（CMake オプション `RICHTEXT_PDF`。
   単体ビルドでは既定 ON、親プロジェクトに組み込むときは既定 OFF）
 - `sample_vertical_pdf.exe` — 同じ組版結果から画面と PDF を出すサンプル

@@ -102,6 +102,15 @@ public:
      */
     void setLineSpacing(float spacing) { lineSpacing_ = spacing; }
     float getLineSpacing() const { return lineSpacing_; }
+
+    /**
+     * 行送り（ベースラインから次のベースラインまで。0 以下ならフォントの行の高さ + 行間）
+     *
+     * 1 行目の位置は変わらない。全体の高さは、1 行目の上端から全行の下端の最大まで。
+     * getTotalHeight() と getLinePosition() に効く。
+     */
+    void setLinePitch(float pitch) { linePitch_ = pitch > 0.0f ? pitch : 0.0f; }
+    float getLinePitch() const { return linePitch_; }
     
     // ------------------------------------------------------------------
     // レイアウト
@@ -139,7 +148,7 @@ public:
     /**
      * 全行の高さ合計
      */
-    float getTotalHeight() const { return totalHeight_; }
+    float getTotalHeight() const;
     
     /**
      * 最大行幅
@@ -212,6 +221,7 @@ private:
     float totalHeight_ = 0;
     float maxWidth_ = 0;
     float lineSpacing_ = 0;
+    float linePitch_ = 0;
     BreakStrategy breakStrategy_ = BreakStrategy::HighQuality;
     mutable size_t cachedTotalCharCount_ = 0;
     mutable bool charCountCached_ = false;

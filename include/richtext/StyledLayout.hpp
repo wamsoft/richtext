@@ -136,6 +136,13 @@ public:
     bool isVertical() const { return writingMode_ != WritingMode::Horizontal; }
 
     /**
+     * 行送りの設定（layout() 前に呼ぶ。縦組みでは列送り）
+     *
+     * 0 以下ならフォントの行の高さ + lineSpacing。正なら lineSpacing は使わない。
+     */
+    void setLinePitch(float pitch) { linePitch_ = pitch > 0.0f ? pitch : 0.0f; }
+
+    /**
      * TagParser オプションの設定（layout() 前に呼ぶ）
      */
     void setParserOptions(const TagParser::ParseOptions& opts) { parserOptions_ = opts; }
@@ -210,6 +217,13 @@ public:
     const Appearance& getPlacementAppearance(const GlyphPlacement& p) const {
         return p.spanIdx < parsed_.spans.size() ? parsed_.spans[p.spanIdx].appearance : defaultAppearance_;
     }
+
+    /** 横組みの 1 行（描画原点からの位置。charStart / charEnd はプレーンテキスト上の範囲） */
+    struct Line { float left = 0, baseline = 0, advance = 0; size_t charStart = 0, charEnd = 0; };
+    /** 行の一覧。縦組みでは空 */
+    const std::vector<Line>& getLines() const { return lines_; }
+    /** 横組みの全行の高さ（行の上端から下端。インクの範囲ではない） */
+    float getTextHeight() const { return isVertical() ? bounds_.height : para_.getTotalHeight(); }
 
     /** 描画範囲（描画原点からの位置。縁取り・影は含まない） */
     struct Bounds { float x = 0, y = 0, width = 0, height = 0; };
@@ -309,6 +323,8 @@ private:
     std::vector<GlyphPlacement> placements_;
     std::vector<TextStyle> placementStyles_;
     Bounds bounds_;
+    std::vector<Line> lines_;
+    float linePitch_ = 0.0f;
 
     void buildHorizontalPlacements();
     void layoutVertical(const TextStyle& defaultStyle, float lineSpacing);

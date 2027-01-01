@@ -51,6 +51,7 @@ build/x64-windows/Release/sample_render.exe
 - `richtext_atlas` — 描画用コア（任意ターゲット。組版結果をアトラス画像と矩形で渡す）
 - `sample_atlas.exe` — 描画用コアの最小のサンプル
 - `test_threads.exe` — 複数スレッドのテスト（引数にフォントファイルを渡す）
+- `test_service.exe` — 行送り・倍率・寸法と共有インターフェースのテスト（引数にフォントファイルを渡す）
 - `richtext_pdf` — PDF 出力（任意ターゲット。`-DRICHTEXT_PDF=ON`、単体ビルドでは既定 ON）
 - `sample_vertical_pdf.exe` — 同じ組版結果から画面と PDF を出すサンプル
 
