@@ -219,7 +219,12 @@ public:
     }
 
     /** 横組みの 1 行（描画原点からの位置。charStart / charEnd はプレーンテキスト上の範囲） */
-    struct Line { float left = 0, baseline = 0, advance = 0; size_t charStart = 0, charEnd = 0; };
+    struct Line {
+        float left = 0, baseline = 0, advance = 0;
+        size_t charStart = 0, charEnd = 0;
+        /// advance に含まれる、左端の文字の前と右端の文字の後ろの字間（字間は文字の前後に半分ずつ付く）
+        float spacingLeft = 0, spacingRight = 0;
+    };
     /** 行の一覧。縦組みでは空 */
     const std::vector<Line>& getLines() const { return lines_; }
     /** 横組みの全行の高さ（行の上端から下端。インクの範囲ではない） */

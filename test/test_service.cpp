@@ -1,7 +1,7 @@
 /**
  * 描画用コアの行送り・倍率・寸法・行の情報と、共有インターフェース (TextService.h) のテスト
  *
- *   test_service <フォント> [カラー絵文字フォント]
+ *   test_service <フォント> [カラー絵文字フォント] [アラビア文字のフォント]
  *
  * フォントは日本語とアルファベットを持つもの。
  */
@@ -163,6 +163,67 @@ void testAlign(const std::shared_ptr<FontSet>& fonts) {
             check(q.dstX > l.left - 8 && q.dstX + q.dstW < l.left + l.advance + 8, "glyph in its line", q.dstX, l.left);
         }
     }
+}
+
+/// 1 行モードの送り幅揃えでは、行の両端の字間を除く
+void testLetterSpacing(const std::shared_ptr<FontSet>& fonts) {
+    auto p = makeParams(20);
+    p.mode = TextBlock::Line;
+    p.alignBasis = TextBlock::AlignAdvance;
+    TextBlock b(fonts);
+    struct Edge { float first, last, left, advance, width; };
+    auto edges = [&](const std::string& text, float spacing, int align) {
+        p.styles["default"].letterSpacing = spacing;
+        p.hAlign = align;
+        check(b.build(text, p) && b.lines().size() == 1, "build");
+        GlyphAtlas atlas;
+        const auto q = quadsOf(b, atlas);
+        check(!q.empty(), "glyphs");
+        return Edge{q.front().dstX, q.back().dstX + q.back().dstW, b.lines()[0].left, b.lines()[0].advance, b.textWidth()};
+    };
+    for (const char* text : {"あいうえお", "VAWA", "「字間」"}) {
+        const int n = std::string(text) == "VAWA" ? 4 : std::string(text) == "「字間」" ? 4 : 5;
+        for (float spacing : {0.1f, 0.2f, -0.05f}) {
+            const Edge l0 = edges(text, 0, 0), l = edges(text, spacing, 0);
+            near(l.first, l0.first, 0.01, "letter spacing keeps the first glyph");
+            near(l.advance, l0.advance + 20 * spacing * (n - 1), 0.05, "letter spacing between glyphs only");
+            near(l.width, l.advance, 0.01, "text width with letter spacing");
+            near(l.left, 0, 0.01, "line left with letter spacing");
+            const Edge r0 = edges(text, 0, 2), r = edges(text, spacing, 2);
+            near(r.last, r0.last, 0.05, "letter spacing keeps the right edge");
+            const Edge c = edges(text, spacing, 1);
+            near(c.left + c.advance / 2, p.width / 2, 0.01, "centered");
+        }
+    }
+    // 行末の空白は含む。その後ろの字間は含まない
+    const float space0 = edges("字 ", 0, 0).advance - edges("字", 0, 0).advance;
+    near(edges("字 ", 0.2f, 0).advance, edges("字", 0, 0).advance + space0 + 4, 0.05, "trailing space");
+    // 両端で字間が違うとき
+    p.styles["default"].fontSize = 20;
+    const float mixed0 = edges("字<font size=40>字</font>", 0, 0).advance;
+    near(edges("字<font size=40>字</font>", 0.1f, 0).advance, mixed0 + 1 + 2, 0.05, "mixed sizes");
+    // 送り幅だけを測っても同じ
+    const Edge drawn = edges("測る字間", 0.2f, 0);
+    p.measureOnly = true;
+    check(b.build("測る字間", p), "build");
+    near(b.textWidth(), drawn.width, 0.001, "measure only with letter spacing");
+}
+
+/// 字間の付かない文字体系。フォントはアラビア文字を持つもの
+void testArabicSpacing(const std::shared_ptr<FontSet>& fonts) {
+    auto p = makeParams(20);
+    p.mode = TextBlock::Line;
+    p.alignBasis = TextBlock::AlignAdvance;
+    TextBlock b(fonts);
+    auto width = [&](const char* text, float spacing) {
+        p.styles["default"].letterSpacing = spacing;
+        check(b.build(text, p), "build");
+        return b.textWidth();
+    };
+    near(width("مرحبا", 0.5f), width("مرحبا", 0), 0.05, "no letter spacing in Arabic");
+    near(width("مرحبا.", 0.5f), width("مرحبا.", 0), 0.05, "punctuation follows Arabic");
+    // 空白には付く: 空白の前後の 2 つ半分ずつ
+    near(width("مرحبا مرحبا", 0.5f), width("مرحبا مرحبا", 0) + 10, 0.05, "space between Arabic words");
 }
 
 void testScale(const std::shared_ptr<FontSet>& fonts) {
@@ -387,7 +448,7 @@ void testService(const std::string& fontPath, const std::shared_ptr<FontSet>& fo
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: test_service <font> [color emoji font]\n");
+        std::printf("usage: test_service <font> [color emoji font] [Arabic font]\n");
         return 2;
     }
     auto fonts = FontSet::create();
@@ -400,6 +461,13 @@ int main(int argc, char** argv) {
 
     testFractionalSize(fonts, emoji);
     testLines(fonts);
+    testLetterSpacing(fonts);
+    if (argc > 3) {
+        auto arabic = FontSet::create();
+        check(arabic->addFont("arabic", loadFile(argv[3])), "arabic font");
+        arabic->setDefaultChain({"arabic"});
+        testArabicSpacing(arabic);
+    }
     testAlign(fonts);
     testScale(fonts);
     testMeasure(fonts);

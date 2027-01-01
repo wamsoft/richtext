@@ -143,7 +143,7 @@ struct GlyphQuad {
 struct BlockLine {
     float baselineY = 0.0f;
     float left = 0.0f;
-    float advance = 0.0f;                   ///< 送り幅（絵の幅ではない。行末の空白を含む）
+    float advance = 0.0f;                   ///< 送り幅（絵の幅ではない。行末の空白を含む。1 行モードの AlignAdvance では両端の字間を除く）
     int charBegin = 0, charEnd = 0;         ///< 論理文字の序数の範囲。charEnd は含まない
 };
 

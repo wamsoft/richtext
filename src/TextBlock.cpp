@@ -654,10 +654,18 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
   };
   const auto &lines = im.layout.getLines();
   std::vector<float> lineShift(lines.size(), 0.0f);       // 1 行モードで揃えるための横のずれ
+  // 字間は文字の前後に半分ずつ付いている。1 行モードを送り幅で揃えるときは、行の両端の分を除く
+  const bool trimSpacing = lineMode && useAdvance;
+  auto lineLeft = [&](const StyledLayout::Line &ln) {
+    return trimSpacing ? ln.left + ln.spacingLeft : ln.left;
+  };
+  auto lineAdvance = [&](const StyledLayout::Line &ln) {
+    return trimSpacing ? ln.advance - ln.spacingLeft - ln.spacingRight : ln.advance;
+  };
   if (lineMode && useAdvance) {
     // 送り幅を、行ごとに枠の幅に対して揃える
     for (size_t i = 0; i < lines.size(); i++)
-      lineShift[i] = alignLine(lines[i].advance) - lines[i].left;
+      lineShift[i] = alignLine(lineAdvance(lines[i])) - lineLeft(lines[i]);
     for (auto &rec : im.glyphs) {
       size_t i = 0;
       while (i + 1 < lines.size() && static_cast<size_t>(rec.ordinal) >= lines[i + 1].charStart)
@@ -682,7 +690,7 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
   if (useAdvance && ! vertical) {
     im.width = 0.0f;
     for (const auto &ln : lines)
-      im.width = std::max(im.width, ln.advance);
+      im.width = std::max(im.width, lineAdvance(ln));
     im.height = im.layout.getTextHeight();
   }
   im.width *= textScale;
@@ -704,8 +712,8 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
     const auto &ln = lines[i];
     BlockLine out;
     out.baselineY = ln.baseline * textScale;
-    out.left = (ln.left + lineShift[i]) * textScale;
-    out.advance = ln.advance * textScale;
+    out.left = (lineLeft(ln) + lineShift[i]) * textScale;
+    out.advance = lineAdvance(ln) * textScale;
     out.charBegin = ordinalAt(ln.charStart);
     out.charEnd = ordinalAt(ln.charEnd);
     im.lines.push_back(out);

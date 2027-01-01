@@ -6,7 +6,10 @@
 
 #include "richtext/StyledLayout.hpp"
 
+#include <hb.h>
+
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace richtext {
@@ -204,6 +207,42 @@ void addDecoration(StyledLayout::GlyphPlacement& p, float x, float y, float w, f
     d.capEnd = capEnd;
 }
 
+/**
+ * index の文字に字間が付くか。続け字の文字体系などには、minikin が字間を付けない
+ * （LayoutCore.cpp の isScriptOkForLetterspacing() と同じ一覧）。
+ * 記号や結合文字の文字体系は、minikin と同じく、同じ語の中の前の文字、無ければ後ろの文字で決まる。
+ */
+bool hasLetterSpacing(const std::u16string& text, size_t index) {
+    // 語の区切り（LayoutUtils.cpp の isWordBreakAfter() / isWordBreakBefore() と同じ）
+    auto breakAfter = [](char16_t c) {
+        return c == ' ' || (0x2000 <= c && c <= 0x200A) || c == 0x3000 || (0x2066 <= c && c <= 0x2069)
+            || (0x202A <= c && c <= 0x202E) || c == 0x200E || c == 0x200F || c == '\n';
+    };
+    auto breakBefore = [&](char16_t c) { return breakAfter(c) || (0x3400 <= c && c <= 0x9FFF); };
+    size_t begin = index, end = index + 1;
+    while (begin > 0 && !breakBefore(text[begin]) && !breakAfter(text[begin - 1])) --begin;
+    while (end < text.size() && !breakAfter(text[end - 1]) && !breakBefore(text[end])) ++end;
+
+    hb_script_t script = HB_SCRIPT_COMMON;
+    for (size_t i = begin; i < end; ++i) {
+        uint32_t cp = text[i];
+        if (0xD800 <= cp && cp < 0xDC00 && i + 1 < end && 0xDC00 <= text[i + 1] && text[i + 1] < 0xE000)
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (text[++i] - 0xDC00);
+        const hb_script_t s = hb_unicode_script(hb_unicode_funcs_get_default(), cp);
+        if (s != HB_SCRIPT_COMMON && s != HB_SCRIPT_INHERITED) script = s;
+        if (i >= index && script != HB_SCRIPT_COMMON) break;
+    }
+    switch (script) {
+    case HB_SCRIPT_ARABIC: case HB_SCRIPT_NKO: case HB_SCRIPT_PSALTER_PAHLAVI: case HB_SCRIPT_MANDAIC:
+    case HB_SCRIPT_MONGOLIAN: case HB_SCRIPT_PHAGS_PA: case HB_SCRIPT_DEVANAGARI: case HB_SCRIPT_BENGALI:
+    case HB_SCRIPT_GURMUKHI: case HB_SCRIPT_MODI: case HB_SCRIPT_SHARADA: case HB_SCRIPT_SYLOTI_NAGRI:
+    case HB_SCRIPT_TIRHUTA: case HB_SCRIPT_OGHAM:
+        return false;
+    default:
+        return true;
+    }
+}
+
 } // namespace
 
 void StyledLayout::buildHorizontalPlacements() {
@@ -232,7 +271,13 @@ void StyledLayout::buildHorizontalPlacements() {
         }
 
         const ParagraphLayout::LineInfo& lineInfo = para_.getLine(ll.lineIdx);
-        lines_.push_back({startX, pos.y, ll.totalWidth, lineInfo.startIndex, lineInfo.endIndex});
+        Line line;
+        line.left = startX;
+        line.baseline = pos.y;
+        line.advance = ll.totalWidth;
+        line.charStart = lineInfo.startIndex;
+        line.charEnd = lineInfo.endIndex;
+        const size_t lineFirst = placements_.size();
         float curX = startX;
         for (const auto& sl : ll.segments) {
             float drawY = pos.y + sl.yOffset;
@@ -300,6 +345,20 @@ void StyledLayout::buildHorizontalPlacements() {
             }
             curX += sl.measuredWidth;
         }
+
+        // 左端と右端の文字に付いた字間
+        if (placements_.size() > lineFirst) {
+            auto range = std::minmax_element(placements_.begin() + lineFirst, placements_.end(),
+                [](const GlyphPlacement& a, const GlyphPlacement& b) { return a.glyph.x < b.glyph.x; });
+            auto halfSpacing = [&](const GlyphPlacement& p) {
+                const TextStyle& style = placementStyles_[p.styleIndex];
+                if (style.letterSpacing == 0.0f || !hasLetterSpacing(parsed_.plainText, p.charIndex)) return 0.0f;
+                return style.letterSpacing * style.fontSize * style.scaleX * 0.5f;
+            };
+            line.spacingLeft = halfSpacing(*range.first);
+            line.spacingRight = halfSpacing(*range.second);
+        }
+        lines_.push_back(line);
     }
 
     // ルビ: <ruby> 区間ごとに 1 回だけ置く。区間が行をまたぐときは、

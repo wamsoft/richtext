@@ -134,7 +134,7 @@ struct Quad {
 /// 横書きの 1 行（論理座標）
 struct Line {
     float baselineY, left;
-    float advance;                      ///< 送り幅。行末の空白を含む
+    float advance;                      ///< 送り幅。行末の空白を含む。MODE_LINE の ALIGN_ADVANCE では両端の字間を除く
     int32_t charBegin, charEnd;         ///< 論理文字の番号の範囲。charEnd は含まない
 };
 
