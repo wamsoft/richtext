@@ -72,6 +72,11 @@ public:
     bool addFont(const std::string& name, FontBytes bytes, int faceIndex = 0);
     /// メモリ上のフォントを複製して登録する
     bool addFont(const std::string& name, const void* data, size_t size, int faceIndex = 0);
+    /// 太さと斜体を指定して登録する。同じ名前に重ねて登録でき、BlockStyle の fontWeight / italic に近い
+    /// ものが選ばれる。addFont は太さ 400 の斜体でないものとして登録し、同じ名前の登録をすべて置き換える。
+    /// 可変フォントなら軸を合わせる。そうでなければ、フォントをそのまま指定の太さ・斜体のものとして扱う
+    bool addFontStyle(const std::string& name, const std::string& path, int faceIndex, int weight, bool italic);
+    /// その名前の登録をすべて消す
     bool removeFont(const std::string& name);
 
     /// フォント名の並び（先にあるものを優先）に名前を付ける。<font face='名前'> からも引ける
@@ -104,11 +109,13 @@ private:
 /// 描画 1 層（塗り / 縁取り）
 struct BlockDraw {
     enum Type { Fill = 0, Stroke = 1 };
+    enum Join { Miter = 0, Round = 1, Bevel = 2 };
     int type = Fill;
     uint32_t color = 0xFFFFFFFF;    ///< 0xAARRGGBB（非乗算）
     float x = 0.0f;                 ///< オフセット（影など）
     float y = 0.0f;
     float width = 1.0f;             ///< Stroke の線幅
+    int join = Miter;               ///< Stroke の角の形
 };
 
 /// 文字スタイル
@@ -119,8 +126,8 @@ struct BlockStyle {
     float letterSpacing = 0.0f;     ///< em 単位
     float wordSpacing = 0.0f;       ///< em 単位
     float fontWidth = 100.0f;       ///< パーセント
-    float scaleX = 1.0f;
-    float skewX = 0.0f;
+    float scaleX = 1.0f;            ///< 字の形には効かない（字間には掛かる）。長体・平体は fontWidth
+    float skewX = 0.0f;             ///< 字の形には効かない。斜体は italic
     std::vector<BlockDraw> draw;    ///< 奥から手前の順。空なら白の塗り 1 層
 };
 

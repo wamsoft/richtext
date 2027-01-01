@@ -182,18 +182,35 @@ bool FontManager::registerVariableFont(const std::string& fileName,
                                         uint16_t weight,
                                         bool italic,
                                         int index) {
+    return registerStyled(fileName, name, weight, italic, index, true);
+}
+
+bool FontManager::registerFontStyle(const std::string& fileName,
+                                    const std::string& name,
+                                    uint16_t weight,
+                                    bool italic,
+                                    int index) {
+    return registerStyled(fileName, name, weight, italic, index, false);
+}
+
+bool FontManager::registerStyled(const std::string& fileName,
+                                 const std::string& name,
+                                 uint16_t weight,
+                                 bool italic,
+                                 int index,
+                                 bool variableOnly) {
     try {
         auto fontFace = loadFontFace(fileName, index);
         if (!fontFace) {
             fprintf(stderr, "Failed to open font '%s'\n", fileName.c_str());
             return false;
         }
-        if (!fontFace->isVariableFont()) {
+        if (variableOnly && !fontFace->isVariableFont()) {
             fprintf(stderr, "Font '%s' is not a variable font\n", fileName.c_str());
             return false;
         }
 
-        // wght 軸 + ital 軸を設定
+        // wght 軸 + ital 軸を設定（バリアブルフォントでなければ何もしない）
         std::vector<minikin::FontVariation> variations;
         variations.emplace_back(0x77676874 /* wght */, static_cast<float>(weight));
         if (italic) {
@@ -207,11 +224,18 @@ bool FontManager::registerVariableFont(const std::string& fileName,
         entry.slant = italic ? minikin::FontStyle::Slant::ITALIC
                              : minikin::FontStyle::Slant::UPRIGHT;
         return editTables([&](Tables& t) {
-            t.fonts[name].push_back(entry);
+            auto& entries = t.fonts[name];
+            for (auto& e : entries) {
+                if (e.weight == entry.weight && e.slant == entry.slant) {
+                    e = entry;
+                    return true;
+                }
+            }
+            entries.push_back(entry);
             return true;
         });
     } catch (const std::exception& e) {
-        fprintf(stderr, "Failed to register variable font '%s': %s\n", name.c_str(), e.what());
+        fprintf(stderr, "Failed to register font '%s' with style: %s\n", name.c_str(), e.what());
         return false;
     }
 }

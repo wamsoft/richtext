@@ -54,6 +54,7 @@ enum Mode         { MODE_LINE = 0, MODE_BOX = 1 };
 enum HAlign       { HALIGN_LEFT = 0, HALIGN_CENTER = 1, HALIGN_RIGHT = 2, HALIGN_JUSTIFY = 3 };
 enum VAlign       { VALIGN_TOP = 0, VALIGN_MIDDLE = 1, VALIGN_BOTTOM = 2 };
 enum DrawType     { DRAW_FILL = 0, DRAW_STROKE = 1 };
+enum StrokeJoin   { JOIN_MITER = 0, JOIN_ROUND = 1, JOIN_BEVEL = 2 };
 enum AlignBasis   { ALIGN_INK = 0, ALIGN_ADVANCE = 1 };
 enum WritingMode  { WRITING_HORIZONTAL = 0, WRITING_VERTICAL_RL = 1, WRITING_VERTICAL_LR = 2 };
 enum Direction    { DIRECTION_AUTO = 0, DIRECTION_LTR = 1, DIRECTION_RTL = 2 };
@@ -74,6 +75,7 @@ struct Draw {
     uint32_t color;         ///< 0xAARRGGBB（非乗算）
     float x, y;             ///< ずれ（影など）
     float width;            ///< 縁取りの線幅
+    int32_t join;           ///< 縁取りの角の形 (StrokeJoin)
 };
 
 struct Style {
@@ -85,8 +87,8 @@ struct Style {
     float letterSpacing;    ///< em 単位
     float wordSpacing;      ///< em 単位
     float fontWidth;        ///< パーセント
-    float scaleX;
-    float skewX;
+    float scaleX;           ///< 字の形には効かない（字間には掛かる）。長体・平体は fontWidth を使う
+    float skewX;            ///< 字の形には効かない。斜体は italic を使う
     const Draw* draws;      ///< 無ければ白の塗り 1 層
     uint32_t drawCount;
 };
@@ -188,8 +190,13 @@ protected:
 class FontSet {
 public:
     virtual void RT_CALL release() = 0;
-    /// 名前を付けて登録する。key は提供側がフォントを探すための名前（パスなど）
+    /// 名前を付けて登録する。key は提供側がフォントを探すための名前（パスなど）。
+    /// 太さ 400 の斜体でないものとして扱い、同じ名前の登録をすべて置き換える
     virtual int32_t RT_CALL addFont(Str name, Str key, int32_t faceIndex) = 0;
+    /// 太さ (1 〜 1000) と斜体を指定して登録する。同じ名前に重ねて登録でき、Style の fontWeight / italic に
+    /// 近いものが選ばれる。同じ太さ・斜体の登録は置き換える。可変フォントなら軸を合わせる。そうでなければ
+    /// （軸を扱えない提供側も）、key のフォントをそのまま指定の太さ・斜体のものとして扱う
+    virtual int32_t RT_CALL addFontStyle(Str name, Str key, int32_t faceIndex, int32_t weight, int32_t italic) = 0;
     /// メモリ上のフォントを複製して登録する。FLAG_FONT_DATA が無ければ 0
     virtual int32_t RT_CALL addFontData(Str name, const void* data, size_t size, int32_t faceIndex) = 0;
     /// フォント名の並びに名前を付ける
@@ -262,6 +269,15 @@ inline Str makeStr(const char* data, size_t size) {
     s.data = data;
     s.size = static_cast<uint32_t>(size);
     return s;
+}
+
+inline void initDraw(Draw& d) {
+    d.type = DRAW_FILL;
+    d.color = 0xFFFFFFFFu;
+    d.x = 0.0f;
+    d.y = 0.0f;
+    d.width = 1.0f;
+    d.join = JOIN_MITER;
 }
 
 inline void initStyle(Style& s) {

@@ -1,7 +1,7 @@
 /**
  * 描画用コアの行送り・倍率・寸法・行の情報と、共有インターフェース (TextService.h) のテスト
  *
- *   test_service <フォント> [カラー絵文字フォント] [アラビア文字のフォント]
+ *   test_service <フォント> [カラー絵文字フォント] [アラビア文字のフォント] [太さの軸を持つ可変フォント]
  *
  * フォントは日本語とアルファベットを持つもの。
  */
@@ -226,6 +226,67 @@ void testArabicSpacing(const std::shared_ptr<FontSet>& fonts) {
     near(width("مرحبا مرحبا", 0.5f), width("مرحبا مرحبا", 0) + 10, 0.05, "space between Arabic words");
 }
 
+/// 1 つの文章を、塗りと縁取りで描いた画素
+std::vector<uint32_t> render(const std::shared_ptr<FontSet>& fonts, const char* text, int weight, int join) {
+    auto p = makeParams(48);
+    auto& s = p.styles["default"];
+    s.fontWeight = weight;
+    s.draw[0].width = 10;
+    if (join >= 0) s.draw[0].join = join;
+    TextBlock b(fonts);
+    check(b.build(text, p), "build");
+    GlyphAtlas atlas;
+    std::vector<uint32_t> out;
+    for (const auto& q : quadsOf(b, atlas)) {
+        out.push_back(q.srcW);
+        out.push_back(q.srcH);
+        for (int y = 0; y < q.srcH; ++y) {
+            auto* row = reinterpret_cast<const uint32_t*>(atlas.pagePixels(q.page)) + size_t(q.srcY + y) * atlas.pageSize() + q.srcX;
+            out.insert(out.end(), row, row + q.srcW);
+        }
+    }
+    check(out.size() > 100, "pixels");
+    return out;
+}
+
+void testStrokeJoin(const std::shared_ptr<FontSet>& fonts) {
+    const auto unset = render(fonts, "VA", 400, -1), miter = render(fonts, "VA", 400, BlockDraw::Miter);
+    const auto round = render(fonts, "VA", 400, BlockDraw::Round), bevel = render(fonts, "VA", 400, BlockDraw::Bevel);
+    check(unset == miter, "miter is the default join");
+    check(round != miter && bevel != miter && round != bevel, "stroke joins differ");
+}
+
+void testFontStyle(const char* path, const char* variable) {
+    auto make = [](const char* file, std::vector<int> weights) {
+        auto f = FontSet::create();
+        f->setLoader(loadFile);
+        f->setDefaultChain({"f"});
+        for (int w : weights) check(w ? f->addFontStyle("f", file, 0, w, false) : f->addFont("f", file), "register");
+        return f;
+    };
+    // 固定のフォント: 指定の太さのものとして扱うので、擬似太字が重ならない
+    const auto plain = render(make(path, {0}), "VA", 400, -1);
+    check(render(make(path, {0}), "VA", 700, -1) != plain, "synthetic bold");
+    check(render(make(path, {700}), "VA", 700, -1) == plain, "no synthetic bold on a bold font");
+    auto fonts = make(path, {0, 700});
+    const auto revision = fonts->revision();
+    check(!fonts->addFontStyle("f", "no such file", 0, 700, false) && fonts->revision() == revision, "failure keeps the fonts");
+    check(render(fonts, "VA", 700, -1) == plain, "styles accumulate under a name");
+    check(fonts->addFont("f", path) && render(fonts, "VA", 700, -1) != plain, "addFont replaces all styles");
+    if (!variable) return;
+
+    // 可変フォント: 太さごとに字の形が変わる
+    const auto w400 = render(make(variable, {400}), "VA", 400, -1), w700 = render(make(variable, {700}), "VA", 700, -1);
+    check(w400 != w700, "variable weights differ");
+    check(render(make(variable, {0}), "VA", 400, -1) != w400, "addFont keeps the default axes");
+    for (const auto& order : {std::vector<int>{400, 700}, std::vector<int>{700, 400}, std::vector<int>{400, 700, 400, 700}}) {
+        auto f = make(variable, order);
+        check(render(f, "VA", 400, -1) == w400, "select regular");
+        check(render(f, "VA", 700, -1) == w700, "select bold");
+        check(render(f, "VA", 400, -1) == w400, "select regular again");
+    }
+}
+
 void testScale(const std::shared_ptr<FontSet>& fonts) {
     auto p = makeParams(20);
     GlyphAtlas a1, a2, a3;
@@ -363,7 +424,7 @@ void testService(const std::string& fontPath, const std::shared_ptr<FontSet>& fo
     const sv::Str chain[] = {str("main")};
     set->setDefaultChain(chain, 1);
 
-    const sv::Draw draws[] = {{sv::DRAW_STROKE, 0xFF203060, 0, 0, 4}, {sv::DRAW_FILL, 0xFFFFFFFF, 0, 0, 0}};
+    const sv::Draw draws[] = {{sv::DRAW_STROKE, 0xFF203060, 0, 0, 4, sv::JOIN_MITER}, {sv::DRAW_FILL, 0xFFFFFFFF, 0, 0, 0, 0}};
     LongStyle styles[2];
     for (auto& s : styles) {
         sv::initStyle(s);
@@ -448,7 +509,7 @@ void testService(const std::string& fontPath, const std::shared_ptr<FontSet>& fo
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: test_service <font> [color emoji font] [Arabic font]\n");
+        std::printf("usage: test_service <font> [color emoji font] [Arabic font] [variable font]\n");
         return 2;
     }
     auto fonts = FontSet::create();
@@ -468,6 +529,8 @@ int main(int argc, char** argv) {
         arabic->setDefaultChain({"arabic"});
         testArabicSpacing(arabic);
     }
+    testStrokeJoin(fonts);
+    testFontStyle(argv[1], argc > 4 ? argv[4] : nullptr);
     testAlign(fonts);
     testScale(fonts);
     testMeasure(fonts);

@@ -18,7 +18,7 @@ namespace sv = service;
 static_assert(int(sv::MODE_BOX) == int(TextBlock::Box) && int(sv::HALIGN_JUSTIFY) == int(TextBlock::AlignJustify)
               && int(sv::VALIGN_BOTTOM) == int(TextBlock::AlignBottom)
               && int(sv::ALIGN_ADVANCE) == int(TextBlock::AlignAdvance)
-              && int(sv::DRAW_STROKE) == int(BlockDraw::Stroke), "enum values must match");
+              && int(sv::DRAW_STROKE) == int(BlockDraw::Stroke) && int(sv::JOIN_BEVEL) == int(BlockDraw::Bevel), "enum values must match");
 
 std::string toString(sv::Str s) { return s.data ? std::string(s.data, s.size) : std::string(); }
 sv::Str toStr(const std::string& s) { return sv::makeStr(s.data(), s.size()); }
@@ -52,6 +52,11 @@ public:
     void RT_CALL release() override { delete this; }
     int32_t RT_CALL addFont(sv::Str name, sv::Str key, int32_t faceIndex) override {
         return guarded(0, [&] { return int32_t(set->addFont(toString(name), toString(key), faceIndex)); });
+    }
+    int32_t RT_CALL addFontStyle(sv::Str name, sv::Str key, int32_t faceIndex, int32_t weight, int32_t italic) override {
+        return guarded(0, [&] {
+            return int32_t(set->addFontStyle(toString(name), toString(key), faceIndex, weight, italic != 0));
+        });
     }
     int32_t RT_CALL addFontData(sv::Str name, const void* data, size_t size, int32_t faceIndex) override {
         return guarded(0, [&] { return int32_t(set->addFont(toString(name), data, size, faceIndex)); });
@@ -149,6 +154,7 @@ private:
                 draw.x = w.x;
                 draw.y = w.y;
                 draw.width = w.width;
+                draw.join = w.join;
                 d.draw.push_back(draw);
             }
         }

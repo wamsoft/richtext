@@ -217,9 +217,12 @@ Appearance ToAppearance(const BlockStyle &s)
 {
   Appearance app;
   for (const auto &d : s.draw) {
-    if (d.type == BlockDraw::Stroke)
-      app.addStroke(d.color, d.width, d.x, d.y);
-    else
+    if (d.type == BlockDraw::Stroke) {
+      DrawStyle stroke = DrawStyle::stroke(d.color, d.width, d.x, d.y);
+      stroke.strokeJoin = d.join == BlockDraw::Round ? StrokeJoin::Round
+        : d.join == BlockDraw::Bevel ? StrokeJoin::Bevel : StrokeJoin::Miter;
+      app.addStroke(stroke);
+    } else
       app.addFill(d.color, d.x, d.y);
   }
   if (app.isEmpty())
@@ -392,6 +395,14 @@ bool FontSet::addFont(const std::string& name, const void* data, size_t size, in
     if (!data || size == 0) return false;
     const auto* p = static_cast<const uint8_t*>(data);
     return addFont(name, std::make_shared<std::vector<uint8_t>>(p, p + size), faceIndex);
+}
+
+bool FontSet::addFontStyle(const std::string& name, const std::string& path, int faceIndex,
+                           int weight, bool italic) {
+    const auto w = static_cast<uint16_t>(std::max(1, std::min(1000, weight)));
+    const bool ok = impl_->manager.registerFontStyle(path, name, w, italic, faceIndex);
+    if (ok) impl_->publish([](Impl::State&) {});
+    return ok;
 }
 
 bool FontSet::removeFont(const std::string& name) {

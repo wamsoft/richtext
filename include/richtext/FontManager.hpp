@@ -180,6 +180,18 @@ public:
                               uint16_t weight,
                               bool italic = false,
                               int index = 0);
+
+    /**
+     * 太さと斜体を指定して登録する。同じ名前に重ねて登録でき、スタイルに近いものが選ばれる
+     *
+     * バリアブルフォントなら wght / ital 軸を合わせる。そうでなければ、フォントをそのまま
+     * 指定の太さ・斜体のものとして扱う。同じ太さ・斜体の登録があれば置き換える。
+     */
+    bool registerFontStyle(const std::string& fileName,
+                           const std::string& name,
+                           uint16_t weight,
+                           bool italic = false,
+                           int index = 0);
     
     /**
      * フォント解除
@@ -256,6 +268,8 @@ public:
     uint32_t getLocaleId(const std::string& locale) const;
 
 private:
+    bool registerStyled(const std::string& fileName, const std::string& name, uint16_t weight,
+                        bool italic, int index, bool variableOnly);
     // コピー・ムーブ禁止
     FontManager(const FontManager&) = delete;
     FontManager& operator=(const FontManager&) = delete;
