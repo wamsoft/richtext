@@ -192,6 +192,8 @@ public:
     void releaseFace();
 
 private:
+    bool getScaledMetrics(uint32_t glyphId, float size, FontGlyphMetrics& out) const;
+
     std::string fontName_;
     std::string familyName_;
     std::string styleName_;

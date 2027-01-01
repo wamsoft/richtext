@@ -129,6 +129,47 @@ void FontFace::applyWidth(float width) const {
     wdthCurrent_ = value;
 }
 
+namespace {
+
+/**
+ * 大きさが小数か。バックエンドの寸法と画像は整数の大きさでしか取れないので、小数のときだけ
+ * 別の求め方をする。計算の誤差で整数からわずかにずれたものは整数とみなす
+ */
+bool isFractionalSize(float size) {
+    return size > 0.0f && std::abs(size - std::round(size)) > 1.0f / 1024.0f;
+}
+
+/// 小数の大きさのとき、画像を取る整数の大きさ（縮めて使うので切り上げる）
+float bitmapPixelSize(float size) {
+    return isFractionalSize(size) ? std::ceil(size) : size;
+}
+
+} // namespace
+
+/// 大きさ size での寸法（ヒンティング無し）
+bool FontFace::getScaledMetrics(uint32_t glyphId, float size, FontGlyphMetrics& out) const {
+    if (!isFractionalSize(size)) {
+        return face_->getGlyphMetrics(glyphId, size, false, false, true, out);
+    }
+    float scale = 0.0f;
+    if (face_->getGlyphMetricsUnscaled(glyphId, false, false, out)) {
+        const float upem = faceMetrics_.unitsPerEm > 0 ? faceMetrics_.unitsPerEm : 1000.0f;
+        scale = size / upem;
+    } else {
+        // 固定サイズの画像だけを持つフォントなど。整数の大きさの寸法を比で直す
+        const float px = bitmapPixelSize(size);
+        if (!face_->getGlyphMetrics(glyphId, px, false, false, true, out)) return false;
+        scale = size / px;
+    }
+    out.advanceX *= scale;
+    out.advanceY *= scale;
+    out.bearingX *= scale;
+    out.bearingY *= scale;
+    out.width *= scale;
+    out.height *= scale;
+    return true;
+}
+
 float FontFace::GetHorizontalAdvance(uint32_t glyphId,
                                      const minikin::MinikinPaint& paint,
                                      const minikin::FontFakery& /*fakery*/) const {
@@ -149,7 +190,7 @@ float FontFace::GetHorizontalAdvance(uint32_t glyphId,
 
     // レイアウト用なのでヒンティング無し（アドバンスが整数に丸まらないように）
     FontGlyphMetrics m;
-    if (!face_->getGlyphMetrics(glyphId, paint.size, false, false, true, m)) {
+    if (!getScaledMetrics(glyphId, paint.size, m)) {
         return 0.0f;
     }
 
@@ -165,7 +206,7 @@ void FontFace::GetBounds(minikin::MinikinRect* bounds, uint32_t glyphId,
     applyWidth(paint.fontWidth);
 
     FontGlyphMetrics m;
-    if (!face_->getGlyphMetrics(glyphId, paint.size, false, false, true, m)) {
+    if (!getScaledMetrics(glyphId, paint.size, m)) {
         bounds->mLeft = bounds->mTop = bounds->mRight = bounds->mBottom = 0;
         return;
     }
@@ -198,8 +239,9 @@ bool FontFace::getGlyphBitmap(uint32_t glyphId, float size,
 
     const bool hasColor = face_->isColorFont();
 
+    const float pixelSize = bitmapPixelSize(size);
     FontGlyphBitmapView view;
-    if (!face_->getGlyphBitmap(glyphId, size, hasColor, false, false, view)) {
+    if (!face_->getGlyphBitmap(glyphId, pixelSize, hasColor, false, false, view)) {
         // FreeType が合成できない COLRv1 はペイントグラフを自前走査する
         if (hasColor) {
             return renderCOLRv1Glyph(glyphId, size, bitmap);
@@ -211,8 +253,8 @@ bool FontFace::getGlyphBitmap(uint32_t glyphId, float size,
     bitmap.height = view.rows;
     bitmap.bearingX = view.left;
     bitmap.bearingY = view.top;
-    // バックエンドが要求サイズへスケール済みなので、描画側での再スケールは不要
-    bitmap.strikeHeight = 0.0f;
+    // バックエンドが整数の大きさへスケール済み。小数の大きさのときだけ、描画側で残りを縮める
+    bitmap.strikeHeight = (pixelSize != size) ? pixelSize : 0.0f;
 
     const size_t pixels = static_cast<size_t>(view.width) * view.rows;
     bitmap.data.resize(pixels * 4);
@@ -262,8 +304,20 @@ bool FontFace::renderCOLRv1Glyph(uint32_t glyphId, float size,
 
     std::vector<FontColorLayer> layers;
     FontColorGlyphBox box;
-    if (!face_->getColorLayers(glyphId, size, layers, &box) || layers.empty()) {
+    const float pixelSize = bitmapPixelSize(size);
+    if (!face_->getColorLayers(glyphId, pixelSize, layers, &box) || layers.empty()) {
         return false;
+    }
+    if (pixelSize != size) {
+        // 整数の大きさで受け取った変形と範囲を、求める大きさへ直す
+        const float k = size / pixelSize;
+        for (auto& layer : layers) {
+            for (float& v : layer.transform) v *= k;
+        }
+        box.xMin *= k;
+        box.yMin *= k;
+        box.xMax *= k;
+        box.yMax *= k;
     }
 
     float upem = faceMetrics_.unitsPerEm;
