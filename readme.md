@@ -16,6 +16,8 @@ minikin によるテキストレイアウト、glyphware（FreeType）による�
 - ルビ（振り仮名）
 - 逐次表示（文字送り）
 - GPU テクスチャアトラス
+- 描画 API に依存しない描画用コア（ページ画像と文字ごとの矩形を渡す。任意ターゲット）
+- 複数スレッドからの同時利用
 - 縦組み（JLReq 水準。約物の詰め・禁則・追い込み／追い出し・ルビ・縦中横・圏点・割注・字取り・段組・ページ流し込み）
 - PDF 出力（同一の組版結果から画面と PDF を出す。任意ターゲット）
 
@@ -46,6 +48,9 @@ build/x64-windows/Release/sample_render.exe
 - `sample_texture.exe` - テクスチャグリフ展開サンプル
 - `sample_vertical.exe` — 縦組みサンプル（ベタ組み・JLReq 組版・ルビ等）
 - `sample_vertical_page.exe` — 縦組みのブロック組版サンプル（段組・ページ流し込み）
+- `richtext_atlas` — 描画用コア（任意ターゲット。組版結果をアトラス画像と矩形で渡す）
+- `sample_atlas.exe` — 描画用コアの最小のサンプル
+- `test_threads.exe` — 複数スレッドのテスト（引数にフォントファイルを渡す）
 - `richtext_pdf` — PDF 出力（任意ターゲット。`-DRICHTEXT_PDF=ON`、単体ビルドでは既定 ON）
 - `sample_vertical_pdf.exe` — 同じ組版結果から画面と PDF を出すサンプル
 

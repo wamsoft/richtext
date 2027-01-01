@@ -92,6 +92,21 @@ else()
 endif()
 
 #------------------------------------------------------------------------------
+# 描画用コア（任意ターゲット）
+#
+# 組版結果をアトラス画像と文字ごとの矩形で渡す。描画 API に依存しないので、
+# ゲームエンジン等はこれだけをリンクすればよい。公開ヘッダ
+# richtext/TextBlock.hpp は標準 C++ だけで閉じている。
+#------------------------------------------------------------------------------
+
+add_library(richtext_atlas STATIC src/TextBlock.cpp)
+target_link_libraries(richtext_atlas PUBLIC richtext_lib)
+target_compile_features(richtext_atlas PUBLIC cxx_std_17)
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set_target_properties(richtext_atlas PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
+
+#------------------------------------------------------------------------------
 # PDF backend（任意ターゲット）
 #
 # 組版結果（GlyphInfo 列）をそのまま PDF へ書き出す。ラスタライズ backend と
@@ -137,6 +152,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
     add_executable(sample_vertical_page sample/sample_vertical_page.cpp)
     target_link_libraries(sample_vertical_page PRIVATE richtext_lib)
+
+    # 描画用コアの最小のサンプルと、複数スレッドのテスト（引数はフォントファイル）
+    find_package(Threads REQUIRED)
+    add_executable(sample_atlas sample/sample_atlas.cpp)
+    target_link_libraries(sample_atlas PRIVATE richtext_atlas)
+    add_executable(test_threads test/test_threads.cpp)
+    target_link_libraries(test_threads PRIVATE richtext_atlas Threads::Threads)
 
     if(RICHTEXT_PDF)
         add_executable(sample_vertical_pdf sample/sample_vertical_pdf.cpp)

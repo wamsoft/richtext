@@ -62,7 +62,8 @@ make build BUILD_TYPE=Debug            # デバッグビルド
 スタイル管理層       src/TextStyle.cpp       minikin::MinikinPaint 設定
                      src/Appearance.cpp      DrawStyle（塗り/ストローク）
 フォント管理層       src/FontFace.cpp        FontBackend ↔ minikin 橋渡し
-                     src/FontManager.cpp     フォント登録・シングルトン管理
+                     src/FontManager.cpp     フォント登録・登録表の管理（スレッドの規則は 設計.md 4.1）
+描画用コア           src/TextBlock.cpp       組版結果をアトラスと矩形で渡す（任意ターゲット richtext_atlas）
 グリフ供給層         include/richtext/FontBackend.hpp   差し替え口（抽象）
                      src/GlyphwareBackend.cpp          既定実装（glyphware 直リンク）
 ```
@@ -176,6 +177,9 @@ HarfBuzz を直接叩く。
 - `sample_texture.exe` — テクスチャアトラスサンプル（ParagraphLayout / StyledLayout）
 - `sample_vertical.exe` — 縦組みサンプル（ベタ組み・JLReq 組版・インライン要素）
 - `sample_vertical_page.exe` — 縦組みのブロック組版サンプル（段組・ページ流し込み）
+- `richtext_atlas` — 描画用コア（任意ターゲット。組版結果をアトラス画像と矩形で渡す）
+- `sample_atlas.exe` — 描画用コアの最小のサンプル
+- `test_threads.exe` — 複数スレッドのテスト（引数にフォントファイルを渡す）
 - `richtext_pdf` — PDF 出力の静的ライブラリ（CMake オプション `RICHTEXT_PDF`。
   単体ビルドでは既定 ON、親プロジェクトに組み込むときは既定 OFF）
 - `sample_vertical_pdf.exe` — 同じ組版結果から画面と PDF を出すサンプル
