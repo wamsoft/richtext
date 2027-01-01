@@ -66,17 +66,20 @@ void GlyphRenderer::renderGlyph(const GlyphInfo& glyph,
 
     const FontFace* font = glyph.font;
 
+    // 字幅の設定からマスクを読み終えるまで、他のスレッドに face を触らせない
+    const auto guard = font->lock();
+
     // ルビ・圏点・割注のようにグリフ単位でサイズが違う場合は GlyphInfo 側を優先する
     const float fontSize = glyphFontSize(glyph, style);
 
     // フォント幅の処理: wdth 軸 + フェイク水平スケール
     float fakeScaleX = 1.0f;
+    font->applyWidth(style.fontWidth);
     if (style.fontWidth != 100.0f) {
         float minW, maxW;
         if (font->getWidthAxisRange(minW, maxW)) {
-            // wdth 軸あり: 軸範囲にクランプして適用
+            // wdth 軸あり: 軸範囲にクランプして適用（applyWidth がクランプする）
             float clampedWidth = std::clamp(style.fontWidth, minW, maxW);
-            font->applyWidth(clampedWidth);
             // 軸でカバーできない残り分をフェイクスケールで補う
             fakeScaleX = style.fontWidth / clampedWidth;
         } else {
@@ -89,7 +92,7 @@ void GlyphRenderer::renderGlyph(const GlyphInfo& glyph,
     if (font->isColorGlyph(glyph.glyphId)) {
         // ビットマップ描画（絵文字の下端をベースラインに合わせる）
         if (useCache_) {
-            BitmapCacheKey key{reinterpret_cast<uintptr_t>(font), glyph.glyphId,
+            BitmapCacheKey key{font->GetUniqueId(), glyph.glyphId,
                                static_cast<uint32_t>(fontSize * 64.0f + 0.5f)};
             auto it = bitmapCache_.find(key);
             if (it == bitmapCache_.end()) {
@@ -224,7 +227,7 @@ void GlyphRenderer::blendGlyph(const FontFace* font, uint32_t glyphId,
     const uint8_t phaseY = quantizePhase(params.transform.dy, baseY);
 
     GlyphCacheKey key{};
-    key.fontPtr = reinterpret_cast<uintptr_t>(font);
+    key.fontId = font->GetUniqueId();
     key.glyphId = glyphId;
     key.fontSizeQ = static_cast<uint32_t>(fontSize * 64.0f + 0.5f);
     key.fontWidthQ = static_cast<uint32_t>(fontWidth * 64.0f + 0.5f);

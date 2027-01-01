@@ -6,6 +6,8 @@
 #include <map>
 #include <vector>
 #include <functional>
+#include <atomic>
+#include <mutex>
 
 // minikin
 #include <minikin/FontCollection.h>
@@ -30,17 +32,73 @@ using FontDataBuffer = std::shared_ptr<std::vector<uint8_t>>;
 using FontDataLoader = std::function<FontDataBuffer(const std::string& name)>;
 
 /**
- * フォント管理クラス（シングルトン）
+ * ある時点のフォント登録表
+ *
+ * 取った後に登録・解除・終了処理があっても中身は変わらず、参照しているフォントも
+ * 解放されない。1 回の組版で同じ表を使い続けたいときに FontManager::snapshot() で取る。
+ * コピーは軽く、複数のスレッドから同時に使ってよい。
+ */
+class FontSnapshot {
+public:
+    FontSnapshot() = default;
+
+    /// FontManager::getFont() と同じ
+    std::shared_ptr<FontFace> getFont(const std::string& name) const;
+    /// FontManager::createCollection() と同じ
+    std::shared_ptr<minikin::FontCollection> createCollection(
+        const std::vector<std::string>& names) const;
+    /// FontManager::getCollection() と同じ
+    std::shared_ptr<minikin::FontCollection> getCollection(
+        const std::string& collectionName) const;
+    /// 名前付きコレクション、無ければ単一フォントのコレクション（<font face> の解決）
+    std::shared_ptr<minikin::FontCollection> resolve(const std::string& name) const;
+
+private:
+    friend class FontManager;
+    struct FontEntry {
+        std::shared_ptr<FontFace> face;
+        uint16_t weight = 400;
+        minikin::FontStyle::Slant slant = minikin::FontStyle::Slant::UPRIGHT;
+    };
+    struct Tables {
+        std::map<std::string, std::vector<FontEntry>> fonts;
+        std::map<std::string, std::shared_ptr<minikin::FontCollection>> collections;
+    };
+    std::shared_ptr<const Tables> tables_;
+};
+
+/**
+ * フォント管理クラス
  *
  * フォントの登録・解除、FontCollection の作成、ロケール管理を行う。
  * グリフの実体供給は FontBackend が担う。
+ *
+ * 利用者ごとにインスタンスを作ってよい。インスタンスが違えば登録名は衝突せず、
+ * terminate() も互いに影響しない。instance() はプロセス共通の既定のインスタンス。
+ *
+ * スレッド: すべての関数を複数のスレッドから同時に呼んでよい。ローダーと
+ * バックエンドの openFace() は登録を呼んだスレッドで、ロックを持たずに呼ばれる
+ * （同時に登録すれば同時に呼ばれる）。
  */
 class FontManager {
 public:
+    FontManager();
+    ~FontManager();
+
     /**
-     * シングルトンインスタンス取得
+     * 既定のインスタンス取得
      */
     static FontManager& instance();
+
+    /**
+     * 現在の登録表
+     */
+    FontSnapshot snapshot() const;
+
+    /**
+     * 登録内容の世代（フォント・コレクションの登録・解除・終了処理で増える）
+     */
+    uint32_t getRevision() const { return revision_.load(std::memory_order_acquire); }
 
     /**
      * 初期化
@@ -74,7 +132,7 @@ public:
     /**
      * 現在のバックエンド（未初期化なら nullptr）
      */
-    const std::shared_ptr<FontBackend>& getFontBackend() const { return backend_; }
+    std::shared_ptr<FontBackend> getFontBackend() const;
 
     /**
      * フォントデータローダー（バッファ方式）を登録
@@ -198,31 +256,38 @@ public:
     uint32_t getLocaleId(const std::string& locale) const;
 
 private:
-    FontManager();
-    ~FontManager();
-    
     // コピー・ムーブ禁止
     FontManager(const FontManager&) = delete;
     FontManager& operator=(const FontManager&) = delete;
     FontManager(FontManager&&) = delete;
     FontManager& operator=(FontManager&&) = delete;
-    
-    bool initialized_ = false;
 
-    std::shared_ptr<FontBackend> backend_;
-    FontDataLoader dataLoader_;
+    using FontEntry = FontSnapshot::FontEntry;
+    using Tables = FontSnapshot::Tables;
 
-    struct FontEntry {
-        std::shared_ptr<FontFace> face;
-        uint16_t weight = 400;
-        minikin::FontStyle::Slant slant = minikin::FontStyle::Slant::UPRIGHT;
+    /// 既定バックエンドと共有するローダーの置き場所
+    struct LoaderSlot {
+        std::mutex mutex;
+        FontDataLoader loader;
+        FontDataBuffer load(const std::string& name);
     };
-    std::map<std::string, std::vector<FontEntry>> fonts_;
-    std::map<std::string, std::shared_ptr<minikin::FontCollection>> collections_;
+
+    mutable std::mutex mutex_;                  ///< 以下のメンバを守る
+    bool initialized_ = false;
+    std::shared_ptr<FontBackend> backend_;
+    std::shared_ptr<const Tables> tables_;      ///< 中身は書き換えず、変更時に差し替える
     std::map<std::string, uint32_t> localeIds_;
 
+    std::shared_ptr<LoaderSlot> loader_;
+    std::atomic<uint32_t> revision_{1};
+
+    bool initializeLocked();
+
+    /// 登録表を複製して変更し、差し替える（edit が false を返せば差し替えない）
+    bool editTables(const std::function<bool(Tables&)>& edit);
+
     /**
-     * ローダーを使って FontFace を生成
+     * バックエンドで FontFace を生成（ロックを持たずに呼ぶ）
      */
     std::shared_ptr<FontFace> loadFontFace(const std::string& name, int index);
 };

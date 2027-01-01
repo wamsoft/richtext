@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <mutex>
 
 // minikin
 #include <minikin/MinikinFont.h>
@@ -31,6 +32,11 @@ struct GlyphBitmap {
  * FontBackend（既定は glyphware、あるいはホスト注入のフォントエンジン）と
  * minikin の橋渡しを行う。minikin::MinikinFont を継承し、グリフメトリクスの
  * 取得を提供。
+ *
+ * 複数のスレッドから同時に使ってよい。バックエンドの face は文字の大きさや
+ * 軸の値を内部に持ち、画像も face のバッファを指して返すので、「設定 → 取得 →
+ * 結果の読み出し」をひとまとまりで守る必要がある。このクラスの関数は中でロック
+ * する。getBackendFace() を直接使うときは lock() を結果を読み終えるまで保持する。
  */
 class FontFace : public minikin::MinikinFont {
 public:
@@ -116,6 +122,13 @@ public:
     const std::shared_ptr<FontBackendFace>& getBackendFace() const { return face_; }
 
     /**
+     * face の排他（同じスレッドからは重ねて取れる）
+     */
+    std::unique_lock<std::recursive_mutex> lock() const {
+        return std::unique_lock<std::recursive_mutex>(mutex_);
+    }
+
+    /**
      * face のメトリクス（フォントユニット基準）
      */
     const FontFaceMetrics& getFaceMetrics() const { return faceMetrics_; }
@@ -148,7 +161,9 @@ public:
      * wdth 軸の値を一時的に設定する（描画前に呼び出し）
      * @param width 幅（パーセント、100.0 = 通常）
      *
+     * 100 なら登録時の値（wdth の指定が無ければフォントの既定値）に戻す。
      * 他の軸（wght 等）は setVariations() で設定済みの値を維持する。
+     * 設定した値で取得し終えるまで lock() を保持すること。
      */
     void applyWidth(float width) const;
 
@@ -191,6 +206,10 @@ private:
     float wdthMin_ = 100.0f;
     float wdthMax_ = 100.0f;
     float wdthDefault_ = 100.0f;
+    float wdthBase_ = 100.0f;               ///< fontWidth = 100% のときの wdth
+    mutable float wdthCurrent_ = 100.0f;    ///< いま face に設定してある wdth
+
+    mutable std::recursive_mutex mutex_;
 
     /**
      * COLR（v0/v1）カラーグリフをレイヤー合成して RGBA ビットマップを生成

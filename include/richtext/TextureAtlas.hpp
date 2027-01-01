@@ -189,7 +189,8 @@ public:
     // 文字セルの重複排除キー
     // キー: font + glyphId + 文字サイズ + fontWidth + fakery + 回転 + 倍率 + appearance
     struct GlyphKey {
-        uintptr_t fontPtr;
+        // FontFace::GetUniqueId()。番地だと、解放後に別のフォントが同じ番地に来たとき取り違える
+        int32_t fontId;
         uint32_t glyphId;
         uint32_t fontSizeQ;       // glyphFontSize() * 64 で量子化（ルビ・注記の文字サイズを含む）
         uint32_t fontWidthQ;      // fontWidth * 64 で量子化
@@ -201,7 +202,7 @@ public:
         uint32_t decorationColor = 0;     // 下線・取り消し線の色（線が無ければ 0）
         int32_t decorationQ[8] = {};      // 下線・取り消し線の矩形 * 64 で量子化
         bool operator==(const GlyphKey& o) const {
-            return fontPtr == o.fontPtr && glyphId == o.glyphId
+            return fontId == o.fontId && glyphId == o.glyphId
                 && fontSizeQ == o.fontSizeQ && fontWidthQ == o.fontWidthQ
                 && fakeryFlags == o.fakeryFlags
                 && rotationQ == o.rotationQ && scaleXQ == o.scaleXQ && scaleYQ == o.scaleYQ
@@ -212,7 +213,7 @@ public:
     };
     struct GlyphKeyHash {
         size_t operator()(const GlyphKey& k) const {
-            size_t h = k.fontPtr;
+            size_t h = static_cast<size_t>(k.fontId) * 2654435761u;
             h ^= static_cast<size_t>(k.glyphId) * 2654435761u;
             h ^= static_cast<size_t>(k.fontSizeQ) * 40503u;
             h ^= static_cast<size_t>(k.fontWidthQ) * 16777619u;

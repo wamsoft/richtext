@@ -52,7 +52,7 @@ TextureAtlas::GlyphKey TextureAtlas::makeKey(const GlyphInfo& glyph,
                                               const TextStyle& style,
                                               const Appearance& appearance) {
     GlyphKey key;
-    key.fontPtr = reinterpret_cast<uintptr_t>(glyph.font);
+    key.fontId = glyph.font ? glyph.font->GetUniqueId() : -1;
     key.glyphId = glyph.glyphId;
     key.fontSizeQ = static_cast<uint32_t>(glyphFontSize(glyph, style) * 64.0f + 0.5f);
     key.fontWidthQ = static_cast<uint32_t>(style.fontWidth * 64.0f + 0.5f);

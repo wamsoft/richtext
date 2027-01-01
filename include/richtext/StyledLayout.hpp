@@ -151,6 +151,11 @@ public:
     void setLabelResolver(LabelResolver cb) { labelResolver_ = std::move(cb); }
 
     /**
+     * <font face> の名前解決の設定（layout() 前に呼ぶ。未設定なら FontManager::instance()）
+     */
+    void setFontResolver(FontResolver cb) { fontResolver_ = std::move(cb); }
+
+    /**
      * 行分割戦略の設定（layout() 前に呼ぶ）
      * 既定は ParagraphLayout と同じ HighQuality。
      */
@@ -288,6 +293,7 @@ private:
     TagParser::ParseOptions parserOptions_;
     EvalCallback evalCallback_;
     LabelResolver labelResolver_;
+    FontResolver fontResolver_;
 
     ParagraphLayout::HAlign hAlign_ = ParagraphLayout::HAlign::Left;
     ParagraphLayout::VAlign vAlign_ = ParagraphLayout::VAlign::Top;

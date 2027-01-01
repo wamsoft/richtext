@@ -54,6 +54,7 @@ void StyledLayout::layout(const std::u16string& text,
     parser.setOptions(parserOptions_);
     if (evalCallback_) parser.setEvalCallback(evalCallback_);
     if (labelResolver_) parser.setLabelResolver(labelResolver_);
+    if (fontResolver_) parser.setFontResolver(fontResolver_);
     parsed_ = parser.parse(text, defaultStyle, defaultAppearance, styles, appearances);
 
     if (parsed_.plainText.empty()) {

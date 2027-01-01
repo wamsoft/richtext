@@ -9,6 +9,7 @@
 #include "richtext/FontManager.hpp"
 #include "richtext/Raster.hpp"
 
+#include <atomic>
 #include <cstring>
 #include <cmath>
 #include <algorithm>
@@ -26,7 +27,7 @@ namespace richtext {
 namespace {
 
 // ユニークID生成
-static int32_t sUniqueIdCounter = 0;
+static std::atomic<int32_t> sUniqueIdCounter{0};
 
 // バリアブルフォント軸タグ
 constexpr uint32_t kWdthTag = 0x77647468;  // 'wdth'
@@ -62,6 +63,7 @@ FontFace::FontFace(const std::string& name,
         axes_.emplace_back(static_cast<minikin::AxisTag>(axis.tag), axis.value);
     }
     hasWdthAxis_ = face_->getAxisRange(kWdthTag, wdthMin_, wdthDefault_, wdthMax_);
+    wdthBase_ = wdthCurrent_ = wdthDefault_;
 }
 
 FontFace::~FontFace() {
@@ -82,6 +84,7 @@ size_t FontFace::GetFontSize() const {
 
 void FontFace::setVariations(const std::vector<minikin::FontVariation>& variations) {
     if (!face_ || !isVariable_) return;
+    const auto guard = lock();
 
     // axes_ を更新
     axes_ = variations;
@@ -102,6 +105,12 @@ void FontFace::setVariations(const std::vector<minikin::FontVariation>& variatio
         }
     }
     face_->setVariations(coords);
+
+    wdthBase_ = wdthDefault_;
+    for (const auto& var : variations) {
+        if (var.axisTag == kWdthTag) wdthBase_ = var.value;
+    }
+    wdthCurrent_ = wdthBase_;
 }
 
 bool FontFace::getWidthAxisRange(float& minWidth, float& maxWidth) const {
@@ -113,21 +122,25 @@ bool FontFace::getWidthAxisRange(float& minWidth, float& maxWidth) const {
 
 void FontFace::applyWidth(float width) const {
     if (!face_ || !hasWdthAxis_) return;
-    const float clamped = std::clamp(width, wdthMin_, wdthMax_);
-    face_->setVariations({{kWdthTag, clamped}});
+    const auto guard = lock();
+    const float value = width == 100.0f ? wdthBase_ : std::clamp(width, wdthMin_, wdthMax_);
+    if (value == wdthCurrent_) return;
+    face_->setVariations({{kWdthTag, value}});
+    wdthCurrent_ = value;
 }
 
 float FontFace::GetHorizontalAdvance(uint32_t glyphId,
                                      const minikin::MinikinPaint& paint,
                                      const minikin::FontFakery& /*fakery*/) const {
     if (!face_) return 0.0f;
+    const auto guard = lock();
 
-    // fontWidth が 100% 以外の場合、wdth 軸を設定してからグリフをロード
+    // wdth 軸を設定してからグリフをロード（100% でも、前に使った値が残らないよう戻す）
     float fakeScaleX = 1.0f;
+    applyWidth(paint.fontWidth);
     if (paint.fontWidth != 100.0f) {
         if (hasWdthAxis_) {
             float clampedWidth = std::clamp(paint.fontWidth, wdthMin_, wdthMax_);
-            applyWidth(clampedWidth);
             fakeScaleX = paint.fontWidth / clampedWidth;
         } else {
             fakeScaleX = paint.fontWidth / 100.0f;
@@ -148,6 +161,8 @@ void FontFace::GetBounds(minikin::MinikinRect* bounds, uint32_t glyphId,
                          const minikin::MinikinPaint& paint,
                          const minikin::FontFakery& /*fakery*/) const {
     if (!face_ || !bounds) return;
+    const auto guard = lock();
+    applyWidth(paint.fontWidth);
 
     FontGlyphMetrics m;
     if (!face_->getGlyphMetrics(glyphId, paint.size, false, false, true, m)) {
@@ -179,6 +194,7 @@ bool FontFace::isColorGlyph(uint32_t /*glyphId*/) const {
 bool FontFace::getGlyphBitmap(uint32_t glyphId, float size,
                               GlyphBitmap& bitmap) const {
     if (!face_) return false;
+    const auto guard = lock();
 
     const bool hasColor = face_->isColorFont();
 
@@ -242,6 +258,7 @@ bool FontFace::getGlyphBitmap(uint32_t glyphId, float size,
 bool FontFace::renderCOLRv1Glyph(uint32_t glyphId, float size,
                                  GlyphBitmap& bitmap) const {
     if (!face_) return false;
+    const auto guard = lock();
 
     std::vector<FontColorLayer> layers;
     FontColorGlyphBox box;

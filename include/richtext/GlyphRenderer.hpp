@@ -132,7 +132,8 @@ private:
     // マスクは変形を焼き込んだ結果なので、キーは変形の 2x2 成分と
     // サブピクセル位相まで含める（平行移動の整数部だけがキャッシュ間で共有される）
     struct GlyphCacheKey {
-        uintptr_t fontPtr;
+        // FontFace::GetUniqueId()。番地だと、解放後に別のフォントが同じ番地に来たとき取り違える
+        int32_t fontId;
         uint32_t glyphId;
         uint32_t fontSizeQ;    // fontSize * 64
         uint32_t fontWidthQ;   // fontWidth * 64
@@ -142,7 +143,7 @@ private:
         uint8_t flags;                // bit0: bold, bit1: italic
 
         bool operator==(const GlyphCacheKey& o) const {
-            return fontPtr == o.fontPtr && glyphId == o.glyphId
+            return fontId == o.fontId && glyphId == o.glyphId
                 && fontSizeQ == o.fontSizeQ && fontWidthQ == o.fontWidthQ
                 && strokeQ == o.strokeQ
                 && xxQ == o.xxQ && xyQ == o.xyQ && yxQ == o.yxQ && yyQ == o.yyQ
@@ -152,7 +153,7 @@ private:
 
     struct GlyphCacheKeyHash {
         size_t operator()(const GlyphCacheKey& k) const {
-            size_t h = k.fontPtr;
+            size_t h = static_cast<size_t>(k.fontId) * 2654435761u;
             h ^= static_cast<size_t>(k.glyphId) * 2654435761u;
             h ^= static_cast<size_t>(k.fontSizeQ) * 40503u;
             h ^= static_cast<size_t>(k.fontWidthQ) * 16777619u;
@@ -179,16 +180,17 @@ private:
 
     // ビットマップキャッシュ用の簡易キー（カラー絵文字はサイズのみで決まる）
     struct BitmapCacheKey {
-        uintptr_t fontPtr;
+        // FontFace::GetUniqueId()。番地だと、解放後に別のフォントが同じ番地に来たとき取り違える
+        int32_t fontId;
         uint32_t glyphId;
         uint32_t fontSizeQ;
         bool operator==(const BitmapCacheKey& o) const {
-            return fontPtr == o.fontPtr && glyphId == o.glyphId && fontSizeQ == o.fontSizeQ;
+            return fontId == o.fontId && glyphId == o.glyphId && fontSizeQ == o.fontSizeQ;
         }
     };
     struct BitmapCacheKeyHash {
         size_t operator()(const BitmapCacheKey& k) const {
-            size_t h = k.fontPtr;
+            size_t h = static_cast<size_t>(k.fontId) * 2654435761u;
             h ^= static_cast<size_t>(k.glyphId) * 2654435761u;
             h ^= static_cast<size_t>(k.fontSizeQ) * 40503u;
             return h;

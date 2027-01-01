@@ -465,6 +465,7 @@ std::string buildWidthArray(const FontFace* face, const std::set<uint32_t>& glyp
                             float unitsPerEm) {
     const auto& backend = face->getBackendFace();
     if (!backend || glyphs.empty()) return std::string();
+    const auto guard = face->lock();
 
     std::string out = "[";
     auto it = glyphs.begin();

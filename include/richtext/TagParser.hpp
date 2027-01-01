@@ -45,6 +45,10 @@ using EvalCallback = std::function<std::u16string(const std::u16string& name)>;
 /// ラベル名から時間（ms）を解決するコールバック
 using LabelResolver = std::function<float(const std::string& label)>;
 
+/// <font face='...'> の名前からフォントコレクションを引くコールバック（無ければ nullptr を返す）
+using FontResolver =
+    std::function<std::shared_ptr<minikin::FontCollection>(const std::string& name)>;
+
 class TagParser {
 public:
     /**
@@ -165,6 +169,12 @@ public:
      * sync タグのラベル参照をパース時に解決する。
      */
     void setLabelResolver(LabelResolver cb) { labelResolver_ = std::move(cb); }
+
+    /**
+     * <font face> の名前解決の設定
+     * 未設定なら FontManager::instance() から引く。
+     */
+    void setFontResolver(FontResolver cb) { fontResolver_ = std::move(cb); }
     
     /**
      * タグ付きテキストの解析
@@ -233,6 +243,7 @@ private:
     ParseOptions options_;
     EvalCallback evalCallback_;
     LabelResolver labelResolver_;
+    FontResolver fontResolver_;
 
     // 内部パース状態
     struct ParseState;

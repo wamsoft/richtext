@@ -1,7 +1,7 @@
 /**
  * FontManager.cpp
  * 
- * フォント管理クラス（シングルトン）の実装
+ * フォント管理クラスの実装
  */
 
 #include "richtext/FontManager.hpp"
@@ -28,7 +28,8 @@ FontManager& FontManager::instance() {
 }
 
 FontManager::FontManager()
-    : initialized_(false)
+    : tables_(std::make_shared<Tables>())
+    , loader_(std::make_shared<LoaderSlot>())
 {
 }
 
@@ -36,7 +37,24 @@ FontManager::~FontManager() {
     terminate();
 }
 
+FontDataBuffer FontManager::LoaderSlot::load(const std::string& name) {
+    FontDataLoader fn;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        fn = loader;
+    }
+    if (!fn) return nullptr;
+    auto data = fn(name);
+    if (!data || data->empty()) return nullptr;
+    return data;
+}
+
 bool FontManager::initialize() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return initializeLocked();
+}
+
+bool FontManager::initializeLocked() {
     if (initialized_) {
         return true;
     }
@@ -47,9 +65,7 @@ bool FontManager::initialize() {
         // ローダーはここで束ねずに呼び出し時に引くこと。
         // initialize() の後に setFontDataLoader() されても効くようにするため。
         backend_ = std::make_shared<GlyphwareFontBackend>(
-            [](const std::string& name) -> FontDataBuffer {
-                return FontManager::instance().loadFontBytes(name);
-            });
+            [slot = loader_](const std::string& name) { return slot->load(name); });
 #else
         fprintf(stderr, "No font backend: build with RICHTEXT_USE_GLYPHWARE "
                         "or call setFontBackend() before initialize()\n");
@@ -62,36 +78,71 @@ bool FontManager::initialize() {
 }
 
 void FontManager::terminate() {
-    // コレクション → フォントの順にクリア（参照関係を考慮）
-    collections_.clear();
-    fonts_.clear();
-    localeIds_.clear();
-
-    // ローダー / バックエンドもクリア
-    dataLoader_ = nullptr;
-    backend_.reset();
-
-    initialized_ = false;
+    // 表と backend はロックの外で解放する（フォントの解放がホストのコードを呼ぶことがある）
+    std::shared_ptr<const Tables> tables;
+    std::shared_ptr<FontBackend> backend;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        tables = std::move(tables_);
+        tables_ = std::make_shared<Tables>();
+        localeIds_.clear();
+        backend = std::move(backend_);
+        backend_.reset();
+        initialized_ = false;
+        revision_.fetch_add(1, std::memory_order_release);
+    }
+    setFontDataLoader(nullptr);
+    // フォント → バックエンドの順に解放
+    tables.reset();
+    backend.reset();
 }
 
 void FontManager::setFontBackend(std::shared_ptr<FontBackend> backend) {
-    backend_ = std::move(backend);
+    std::lock_guard<std::mutex> lock(mutex_);
+    backend_.swap(backend);
+}
+
+std::shared_ptr<FontBackend> FontManager::getFontBackend() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return backend_;
 }
 
 void FontManager::setFontDataLoader(FontDataLoader loader) {
-    dataLoader_ = std::move(loader);
+    std::lock_guard<std::mutex> lock(loader_->mutex);
+    loader_->loader.swap(loader);
 }
 
 FontDataBuffer FontManager::loadFontBytes(const std::string& name) const {
-    if (!dataLoader_) return nullptr;
-    auto data = dataLoader_(name);
-    if (!data || data->empty()) return nullptr;
-    return data;
+    return loader_->load(name);
+}
+
+FontSnapshot FontManager::snapshot() const {
+    FontSnapshot s;
+    std::lock_guard<std::mutex> lock(mutex_);
+    s.tables_ = tables_;
+    return s;
+}
+
+bool FontManager::editTables(const std::function<bool(Tables&)>& edit) {
+    std::shared_ptr<const Tables> old;  // ロックの外で解放する
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto next = std::make_shared<Tables>(*tables_);
+    if (!edit(*next)) return false;
+    old = std::move(tables_);
+    tables_ = std::move(next);
+    revision_.fetch_add(1, std::memory_order_release);
+    return true;
 }
 
 std::shared_ptr<FontFace> FontManager::loadFontFace(const std::string& fileName, int index) {
-    if (!backend_) return nullptr;
-    auto face = backend_->openFace(fileName, index);
+    std::shared_ptr<FontBackend> backend;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!initializeLocked()) return nullptr;
+        backend = backend_;
+    }
+    if (!backend) return nullptr;
+    auto face = backend->openFace(fileName, index);
     if (!face) return nullptr;
     return std::make_shared<FontFace>(fileName, std::move(face), index);
 }
@@ -99,29 +150,29 @@ std::shared_ptr<FontFace> FontManager::loadFontFace(const std::string& fileName,
 bool FontManager::registerFont(const std::string& fileName,
                                const std::string& name,
                                int index) {
-    if (!initialized_) {
-        if (!initialize()) {
-            return false;
-        }
-    }
-
-    // 既に登録済みなら上書き
-    fonts_.erase(name);
+    // 既に登録済みなら上書き。開けなければ前の登録も消す
+    const auto remove = [&] {
+        editTables([&](Tables& t) { return t.fonts.erase(name) > 0; });
+    };
 
     try {
         auto fontFace = loadFontFace(fileName, index);
         if (!fontFace) {
             fprintf(stderr, "Failed to open font '%s'\n", fileName.c_str());
+            remove();
             return false;
         }
         FontEntry entry;
         entry.face = fontFace;
         entry.weight = 400;
         entry.slant = minikin::FontStyle::Slant::UPRIGHT;
-        fonts_[name].push_back(std::move(entry));
-        return true;
+        return editTables([&](Tables& t) {
+            t.fonts[name].assign(1, entry);
+            return true;
+        });
     } catch (const std::exception& e) {
         fprintf(stderr, "Failed to register font '%s': %s\n", name.c_str(), e.what());
+        remove();
         return false;
     }
 }
@@ -131,12 +182,6 @@ bool FontManager::registerVariableFont(const std::string& fileName,
                                         uint16_t weight,
                                         bool italic,
                                         int index) {
-    if (!initialized_) {
-        if (!initialize()) {
-            return false;
-        }
-    }
-
     try {
         auto fontFace = loadFontFace(fileName, index);
         if (!fontFace) {
@@ -161,8 +206,10 @@ bool FontManager::registerVariableFont(const std::string& fileName,
         entry.weight = weight;
         entry.slant = italic ? minikin::FontStyle::Slant::ITALIC
                              : minikin::FontStyle::Slant::UPRIGHT;
-        fonts_[name].push_back(std::move(entry));
-        return true;
+        return editTables([&](Tables& t) {
+            t.fonts[name].push_back(entry);
+            return true;
+        });
     } catch (const std::exception& e) {
         fprintf(stderr, "Failed to register variable font '%s': %s\n", name.c_str(), e.what());
         return false;
@@ -170,23 +217,19 @@ bool FontManager::registerVariableFont(const std::string& fileName,
 }
 
 bool FontManager::unregisterFont(const std::string& name) {
-    auto it = fonts_.find(name);
-    if (it == fonts_.end()) {
-        return false;
-    }
-
-    fonts_.erase(it);
-    return true;
+    return editTables([&](Tables& t) { return t.fonts.erase(name) > 0; });
 }
 
-std::shared_ptr<FontFace> FontManager::getFont(const std::string& name) const {
+std::shared_ptr<FontFace> FontSnapshot::getFont(const std::string& name) const {
+    if (!tables_) return nullptr;
+    const auto& fonts = tables_->fonts;
     // 登録名で完全一致
-    auto it = fonts_.find(name);
-    if (it != fonts_.end() && !it->second.empty()) {
+    auto it = fonts.find(name);
+    if (it != fonts.end() && !it->second.empty()) {
         return it->second[0].face;
     }
     // フォントファイルの family / "family Style" でフォールバック検索
-    for (const auto& kv : fonts_) {
+    for (const auto& kv : fonts) {
         for (const auto& entry : kv.second) {
             if (!entry.face) continue;
             const auto& fam = entry.face->getFamilyName();
@@ -204,12 +247,13 @@ std::shared_ptr<FontFace> FontManager::getFont(const std::string& name) const {
     return nullptr;
 }
 
-std::shared_ptr<minikin::FontCollection> FontManager::createCollection(
-    const std::vector<std::string>& names) {
+std::shared_ptr<minikin::FontCollection> FontSnapshot::createCollection(
+    const std::vector<std::string>& names) const {
 
-    if (names.empty()) {
+    if (names.empty() || !tables_) {
         return nullptr;
     }
+    const auto& table = tables_->fonts;
 
     auto matchesFaceName = [](const FontEntry& entry, const std::string& query) {
         if (!entry.face) return false;
@@ -232,8 +276,8 @@ std::shared_ptr<minikin::FontCollection> FontManager::createCollection(
         std::vector<minikin::Font> fonts;
 
         // 1. 登録名で完全一致
-        auto it = fonts_.find(name);
-        if (it != fonts_.end() && !it->second.empty()) {
+        auto it = table.find(name);
+        if (it != table.end() && !it->second.empty()) {
             for (const auto& entry : it->second) {
                 fonts.push_back(
                     minikin::Font::Builder(entry.face)
@@ -243,7 +287,7 @@ std::shared_ptr<minikin::FontCollection> FontManager::createCollection(
             }
         } else {
             // 2. フォントファイル内の family / "family Style" 名でフォールバック
-            for (const auto& kv : fonts_) {
+            for (const auto& kv : table) {
                 for (const auto& entry : kv.second) {
                     if (!matchesFaceName(entry, name)) continue;
                     fonts.push_back(
@@ -271,30 +315,52 @@ std::shared_ptr<minikin::FontCollection> FontManager::createCollection(
     return std::make_shared<minikin::FontCollection>(families);
 }
 
+std::shared_ptr<minikin::FontCollection> FontSnapshot::getCollection(
+    const std::string& collectionName) const {
+    if (!tables_) return nullptr;
+    auto it = tables_->collections.find(collectionName);
+    return it == tables_->collections.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<minikin::FontCollection> FontSnapshot::resolve(const std::string& name) const {
+    // 名前付きコレクションを優先参照（フォールバックチェーン付き）
+    auto collection = getCollection(name);
+    return collection ? collection : createCollection({name});
+}
+
+std::shared_ptr<FontFace> FontManager::getFont(const std::string& name) const {
+    return snapshot().getFont(name);
+}
+
+std::shared_ptr<minikin::FontCollection> FontManager::createCollection(
+    const std::vector<std::string>& names) {
+    return snapshot().createCollection(names);
+}
+
+std::shared_ptr<minikin::FontCollection> FontManager::getCollection(
+    const std::string& collectionName) const {
+    return snapshot().getCollection(collectionName);
+}
+
 bool FontManager::registerCollection(const std::string& collectionName,
                                      const std::vector<std::string>& fontNames) {
     auto collection = createCollection(fontNames);
     if (!collection) {
         return false;
     }
-    collections_[collectionName] = collection;
-    return true;
-}
-
-std::shared_ptr<minikin::FontCollection> FontManager::getCollection(
-    const std::string& collectionName) const {
-    auto it = collections_.find(collectionName);
-    if (it == collections_.end()) {
-        return nullptr;
-    }
-    return it->second;
+    return editTables([&](Tables& t) {
+        t.collections[collectionName] = collection;
+        return true;
+    });
 }
 
 bool FontManager::unregisterCollection(const std::string& collectionName) {
-    return collections_.erase(collectionName) > 0;
+    return editTables([&](Tables& t) { return t.collections.erase(collectionName) > 0; });
 }
 
 uint32_t FontManager::registerLocale(const std::string& locale) {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     // 既に登録済みならそのIDを返す
     auto it = localeIds_.find(locale);
     if (it != localeIds_.end()) {
@@ -309,6 +375,7 @@ uint32_t FontManager::registerLocale(const std::string& locale) {
 }
 
 uint32_t FontManager::getLocaleId(const std::string& locale) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto it = localeIds_.find(locale);
     if (it == localeIds_.end()) {
         return 0;
