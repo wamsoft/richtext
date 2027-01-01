@@ -33,7 +33,8 @@ public:
         size_t segStart;        ///< plainText 内の開始位置
         size_t segEnd;          ///< plainText 内の終了位置
         float yOffset;          ///< Y方向オフセット
-        float measuredWidth;    ///< MeasuredText ベースの幅
+        float measuredWidth;    ///< MeasuredText ベースの幅（中に入る和欧間の空きを含む）
+        float spaceBefore = 0;  ///< 前のセグメントとの間の和欧間の空き
         TextLayout layout;      ///< セグメントの TextLayout
     };
 
@@ -141,6 +142,9 @@ public:
      * 0 以下ならフォントの行の高さ + lineSpacing。正なら lineSpacing は使わない。
      */
     void setLinePitch(float pitch) { linePitch_ = pitch > 0.0f ? pitch : 0.0f; }
+
+    /// 和文と欧文の間の空き（ParagraphLayout::setAutoSpace() と同じ）。横組みだけに効く
+    void setAutoSpace(float em) { autoSpace_ = em > 0.0f ? em : 0.0f; }
 
     /**
      * TagParser オプションの設定（layout() 前に呼ぶ）
@@ -330,7 +334,9 @@ private:
     Bounds bounds_;
     std::vector<Line> lines_;
     float linePitch_ = 0.0f;
+    float autoSpace_ = 0.0f;
 
+    std::vector<float> autoSpaceShifts(const SegmentLayout& sl) const;
     void buildHorizontalPlacements();
     void layoutVertical(const TextStyle& defaultStyle, float lineSpacing);
     size_t findSpan(size_t charIndex) const;

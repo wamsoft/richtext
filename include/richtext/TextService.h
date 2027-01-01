@@ -121,6 +121,10 @@ struct Params {
     float textScale;
     /// 1 なら寸法だけを求める。矩形は 1 つも出ず、Atlas::add は何もせず 1 を返す
     int32_t measureOnly;
+    /// 和文と欧文の間の空き。和文の文字の大きさに対する比（0.25 で四分）。0 以下なら無し。縦書きには効かない。
+    /// 漢字・かな・長音と、半角の英数字・記号・ラテン文字が隣り合う所に空ける。全角の記号の隣、間に空白が
+    /// ある所、行の頭と末には空けない。送り幅に含み、字間とは別に足す。長体・平体では一緒に伸び縮みする
+    float autoSpace;
 };
 
 /// 文字 1 つの矩形。描く大きさは srcW / srcH ではなく dstW / dstH
@@ -316,6 +320,7 @@ inline void initParams(Params& p) {
     p.renderScale = 1.0f;
     p.textScale = 1.0f;
     p.measureOnly = 0;
+    p.autoSpace = 0.0f;
 }
 
 } } // namespace richtext::service

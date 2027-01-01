@@ -581,6 +581,7 @@ bool TextBlock::build(const std::string &text, const Params &p, const Eval &eval
     std::max(0, std::min(2, p.breakStrategy))));
   im.layout.setWritingMode(static_cast<StyledLayout::WritingMode>(writingMode));
   im.layout.setLinePitch(p.linePitch);
+  im.layout.setAutoSpace(p.autoSpace);
 
   const std::u16string body = Utf8ToUtf16(NormalizeNewline(ExpandEval(text, eval)));
   if (lineMode) {

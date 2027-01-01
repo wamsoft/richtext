@@ -111,6 +111,17 @@ public:
      */
     void setLinePitch(float pitch) { linePitch_ = pitch > 0.0f ? pitch : 0.0f; }
     float getLinePitch() const { return linePitch_; }
+
+    /**
+     * 和文と欧文の間の空き（和文の文字の大きさに対する比。0 以下なら無し）
+     *
+     * 漢字・かなと、半角の英数字・記号・ラテン文字が隣り合う所に空ける。全角の記号の隣、間に空白が
+     * ある所、行の頭と末には空けない。改行の計算と LineInfo::width に含む。getRunWidth() には含まない
+     * ので、文字を並べる側が getAutoSpace() の分をずらす（StyledLayout が行う）。
+     */
+    void setAutoSpace(float em) { autoSpace_ = em > 0.0f ? em : 0.0f; }
+    /// index の文字の前に空ける幅。その文字が行頭のときは使わない
+    float getAutoSpace(size_t index) const { return index < gaps_.size() ? gaps_[index] : 0.0f; }
     
     // ------------------------------------------------------------------
     // レイアウト
@@ -222,6 +233,8 @@ private:
     float maxWidth_ = 0;
     float lineSpacing_ = 0;
     float linePitch_ = 0;
+    float autoSpace_ = 0;
+    std::vector<float> gaps_;       ///< 文字の前の空き。1 つも無ければ空
     BreakStrategy breakStrategy_ = BreakStrategy::HighQuality;
     mutable size_t cachedTotalCharCount_ = 0;
     mutable bool charCountCached_ = false;
@@ -231,6 +244,9 @@ private:
     minikin::LineBreakResult breakResult_;
     
     minikin::BreakStrategy toMinikinStrategy() const;
+    void findAutoSpaces();
+    minikin::LineBreakResult breakParagraph(const std::u16string& paraText, size_t paraStart,
+                                            const minikin::MeasuredText& measured, float maxWidth) const;
 };
 
 } // namespace richtext

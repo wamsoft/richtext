@@ -45,7 +45,7 @@ R guarded(R failed, F&& f) {
     }
 }
 
-class FontSetImpl : public sv::FontSet {
+class FontSetImpl final : public sv::FontSet {
 public:
     explicit FontSetImpl(std::shared_ptr<richtext::FontSet> s) : set(std::move(s)) {}
 
@@ -78,7 +78,7 @@ public:
     const std::shared_ptr<richtext::FontSet> set;
 };
 
-class BlockImpl : public sv::Block {
+class BlockImpl final : public sv::Block {
 public:
     explicit BlockImpl(std::shared_ptr<richtext::FontSet> fonts) : block(std::move(fonts)) {}
 
@@ -130,6 +130,7 @@ private:
         q.renderScale = p.renderScale;
         q.textScale = p.textScale;
         q.measureOnly = p.measureOnly != 0;
+        q.autoSpace = p.autoSpace;
 
         const uint32_t stride = (p.styles && p.styleCount > 0) ? p.styles->structSize : 0;
         for (uint32_t i = 0; stride > 0 && i < p.styleCount; ++i) {
@@ -175,7 +176,7 @@ private:
     }
 };
 
-class AtlasImpl : public sv::Atlas {
+class AtlasImpl final : public sv::Atlas {
 public:
     AtlasImpl(int pageSize, int maxPages) : atlas(pageSize, maxPages) {}
 
@@ -214,7 +215,7 @@ private:
     GlyphAtlas atlas;
 };
 
-class ServiceImpl : public sv::Service {
+class ServiceImpl final : public sv::Service {
 public:
     explicit ServiceImpl(const TextServiceOptions& o) : options(o) {}
 

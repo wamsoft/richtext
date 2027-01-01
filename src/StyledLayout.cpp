@@ -76,6 +76,7 @@ void StyledLayout::layout(const std::u16string& text,
     // 0 も設定する (使い回したときに前回の行間が残らないように)
     para_.setLineSpacing(lineSpacing);
     para_.setLinePitch(linePitch_);
+    para_.setAutoSpace(autoSpace_);
     if (!parsed_.styleRuns.empty()) {
         para_.layout(parsed_.plainText, maxWidth, parsed_.styleRuns);
     } else {
@@ -120,7 +121,9 @@ void StyledLayout::layout(const std::u16string& text,
             sl.yOffset = span.yOffset;
             sl.layout.layout(std::move(segText), span.style);
             sl.measuredWidth = para_.getRunWidth(seg.segStart, seg.segEnd);
-            ll.totalWidth += sl.measuredWidth;
+            if (seg.segStart > line.startIndex) sl.spaceBefore = para_.getAutoSpace(seg.segStart);
+            for (size_t i = seg.segStart + 1; i < seg.segEnd; ++i) sl.measuredWidth += para_.getAutoSpace(i);
+            ll.totalWidth += sl.spaceBefore + sl.measuredWidth;
 
             // 文字数の集計
             const auto& glyphs = sl.layout.getGlyphs();
@@ -245,6 +248,31 @@ bool hasLetterSpacing(const std::u16string& text, size_t index) {
 
 } // namespace
 
+/// 和欧間の空きによる、セグメント内の文字ごとの横のずれ。空きが無ければ空
+std::vector<float> StyledLayout::autoSpaceShifts(const SegmentLayout& sl) const {
+    std::vector<float> shifts;
+    const auto& glyphs = sl.layout.getGlyphs();
+    for (size_t i = sl.segStart + 1; i < sl.segEnd && !glyphs.empty(); ++i) {
+        const float gap = para_.getAutoSpace(i);
+        if (gap <= 0.0f) continue;
+        // 空きの両側の文字のうち、右にある方から先をずらす（右書きの中では、後の文字が左にある）
+        const size_t index = i - sl.segStart;
+        const GlyphInfo* before = nullptr;
+        const GlyphInfo* after = nullptr;
+        for (const auto& g : glyphs) {
+            if (g.charIndex < index && (!before || g.charIndex > before->charIndex)) before = &g;
+            if (g.charIndex >= index && (!after || g.charIndex < after->charIndex)) after = &g;
+        }
+        if (!before || !after) continue;
+        const auto* right = after->x >= before->x ? after : before;
+        if (shifts.empty()) shifts.assign(glyphs.size(), 0.0f);
+        for (size_t k = 0; k < glyphs.size(); ++k) {
+            if (glyphs[k].x >= right->x || glyphs[k].charIndex == right->charIndex) shifts[k] += gap;
+        }
+    }
+    return shifts;
+}
+
 void StyledLayout::buildHorizontalPlacements() {
     BoundsAccumulator acc;
 
@@ -279,13 +307,19 @@ void StyledLayout::buildHorizontalPlacements() {
         line.charEnd = lineInfo.endIndex;
         const size_t lineFirst = placements_.size();
         float curX = startX;
-        for (const auto& sl : ll.segments) {
+        for (size_t segIndex = 0; segIndex < ll.segments.size(); ++segIndex) {
+            const auto& sl = ll.segments[segIndex];
+            curX += sl.spaceBefore;
+            const std::vector<float> shifts = autoSpaceShifts(sl);
             float drawY = pos.y + sl.yOffset;
             size_t styleIdx = placementStyles_.size();
             placementStyles_.push_back(sl.layout.getStyle());
             const size_t segFirst = placements_.size();
 
-            for (const auto& g : sl.layout.getGlyphs()) {
+            const auto& segGlyphs = sl.layout.getGlyphs();
+            for (size_t gi = 0; gi < segGlyphs.size(); ++gi) {
+                GlyphInfo g = segGlyphs[gi];
+                if (!shifts.empty()) g.x += shifts[gi];
                 GlyphPlacement p;
                 p.glyph = g;
                 p.glyph.x = curX + g.x;
@@ -315,7 +349,8 @@ void StyledLayout::buildHorizontalPlacements() {
             }
 
             auto b = sl.layout.getBounds();
-            acc.add(curX + b.left, drawY - b.top, curX + b.right, drawY - b.bottom);
+            const float inner = shifts.empty() ? 0.0f : *std::max_element(shifts.begin(), shifts.end());
+            acc.add(curX + b.left, drawY - b.top, curX + b.right + inner, drawY - b.bottom);
 
             // 下線・取り消し線: セグメントの幅いっぱいの線を、文字ごとに切って持たせる
             const auto& span = parsed_.spans[sl.spanIdx];
@@ -328,7 +363,14 @@ void StyledLayout::buildHorizontalPlacements() {
                 const float thickness = std::max(1.0f, span.style.fontSize / 18.0f);
                 const float underlineY = drawY + lineInfo.descent * 0.3f;
                 const float strikeY = drawY + lineInfo.ascent * 0.35f;
-                const float segEndX = curX + sl.measuredWidth;
+                float segEndX = curX + sl.measuredWidth;
+                if (segIndex + 1 < ll.segments.size()) {
+                    // 次の部分にも同じ線が続くなら、間の空きにも引く
+                    const auto& next = ll.segments[segIndex + 1];
+                    const auto& nextSpan = parsed_.spans[next.spanIdx];
+                    if (nextSpan.hasUnderline == span.hasUnderline && nextSpan.hasStrikethrough == span.hasStrikethrough)
+                        segEndX += next.spaceBefore;
+                }
                 const uint32_t color = decorationColorOf(sl.spanIdx);
                 for (size_t k = 0; k < order.size(); ++k) {
                     GlyphPlacement& p = placements_[order[k]];

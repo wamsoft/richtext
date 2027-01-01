@@ -249,6 +249,99 @@ std::vector<uint32_t> render(const std::shared_ptr<FontSet>& fonts, const char* 
     return out;
 }
 
+/// 和文と欧文の間の空き
+void testAutoSpace(const std::shared_ptr<FontSet>& fonts) {
+    auto p = makeParams(100);
+    p.mode = TextBlock::Line;
+    p.alignBasis = TextBlock::AlignAdvance;
+    TextBlock b(fonts);
+    auto gap = [&](const std::string& text) {
+        p.autoSpace = 0;
+        check(b.build(text, p), "build");
+        const float w = b.textWidth();
+        const int count = b.charCount();
+        p.autoSpace = 0.25f;
+        check(b.build(text, p) && b.charCount() == count, "auto space adds no characters");
+        return b.textWidth() - w;
+    };
+    for (const char* text : {"漢A", "A漢", "漢1", "1漢", "漢(", ")漢", "漢%", "%漢", "漢-", "漢/", "/漢", "漢é", "é漢", "かA", "Aか", "アA",
+                             "ーA", "漢e\u0301", "e\u0301漢", "<color value=0xFFFF0000>漢</color>A", "漢<color value=0xFFFF0000>A</color>"}) {
+        near(gap(text), 25, 0.05, text);
+    }
+    for (const char* text : {"漢α", "漢ア", "漢Ａ", "、A", "。A", "」A", "A「", "漢 A", "A 漢", "漢　A", "AB", "漢字", "漢", "A", "・A", "漢\nA"}) {
+        near(gap(text), 0, 0.001, text);
+    }
+    near(gap("漢A字B"), 75, 0.05, "three gaps");
+    near(gap("<font size=48>永</font><font size=32>A</font>"), 12, 0.05, "the CJK side decides the size");
+    near(gap("<font size=32>A</font><font size=48>永</font>"), 12, 0.05, "the CJK side decides the size");
+    p.styles["default"].fontWidth = 80;
+    near(gap("漢A"), 20, 0.05, "auto space with condensed text");
+    p.styles["default"].fontWidth = 100;
+    p.styles["default"].letterSpacing = 0.2f;
+    near(gap("漢A"), 25, 0.05, "auto space with letter spacing");
+    p.styles["default"].letterSpacing = 0;
+    p.textScale = 0.5f;
+    near(gap("漢A"), 12.5, 0.05, "auto space with text scale");
+    p.textScale = 1;
+
+    // 文字の位置。ずれるのは空きより後ろだけで、番号と並びは変わらない
+    for (const char* text : {"漢字AB漢", "漢<color value=0xFFFF0000>字A</color>B漢", "<u>漢字</u>AB漢"}) {
+        GlyphAtlas a0, a1;
+        p.autoSpace = 0;
+        check(b.build(text, p), "build");
+        const auto q0 = quadsOf(b, a0);
+        p.autoSpace = 0.25f;
+        check(b.build(text, p), "build");
+        const auto q1 = quadsOf(b, a1);
+        check(q0.size() == 5 && q1.size() == 5, "glyph count");
+        const float shift[] = {0, 0, 25, 25, 50};
+        for (size_t i = 0; i < q0.size() && i < q1.size(); ++i) {
+            near(q1[i].dstX - q0[i].dstX, shift[i], 0.05, "glyph shift");
+            check(q0[i].charIndex == q1[i].charIndex, "glyph order");
+        }
+    }
+
+    // 改行: 行末と行頭の空きは数えない
+    auto box = makeParams(20);
+    box.alignBasis = TextBlock::AlignAdvance;
+    box.autoSpace = 0.25f;
+    for (int strategy = 0; strategy < 3; ++strategy) {
+        box.breakStrategy = strategy;
+        box.width = 100.01f;
+        check(b.build("漢字漢字漢ABC", box) && b.lines().size() == 2, "a full line before Latin", strategy, double(b.lines().size()));
+        const bool balanced = strategy == 2;     // 行の長さをそろえるので、手前で折り返してよい
+        check(balanced || b.lines()[0].charEnd == 5, "break position", strategy, b.lines()[0].charEnd);
+        near(b.lines()[0].advance, 20.0 * b.lines()[0].charEnd, 0.05, "no space at the end of a line");
+        check(b.build("ABC", box), "build");
+        const float abc = b.textWidth();
+        check(b.build("漢字漢字漢ABC", box), "build");
+        if (!balanced) near(b.lines()[1].advance, abc, 0.05, "no space at the start of a line");
+        // 空きの分だけ入らなくなるときは折り返す
+        box.width = 40 + abc + 4;
+        check(b.build("漢字ABC", box) && b.lines().size() == 2, "the space counts inside a line");
+        box.width = 40 + abc + 5.1f;
+        check(b.build("漢字ABC", box) && b.lines().size() == 1, "fits with the space");
+        near(b.lines()[0].advance, 40 + abc + 5, 0.05, "advance with the space");
+        // 枠より文字が大きくても、空の行はできない
+        box.width = 5;
+        check(b.build("漢A字", box), "build");
+        for (const auto& l : b.lines()) check(l.charEnd > l.charBegin, "no empty line");
+        check(b.lines().size() == 3, "narrow box", double(b.lines().size()));
+        // 段落・書式の境目・折り返せない位置が混ざっていても、行の範囲はつながる
+        for (float width = 20; width < 200; width += 7) {
+            box.width = width;
+            check(b.build("二〇二七年1月の売上は前年比120%で、<font size=30>ABC株式会社</font>の(速報)です。\n次のPageへe\u0301漢", box), "build");
+            int at = 0;
+            for (const auto& l : b.lines()) {
+                check(l.charBegin == at, "contiguous lines", width);
+                at = l.charEnd;
+                check(l.advance <= width + 0.05f || l.charEnd - l.charBegin <= 2, "line fits", width, l.advance);
+            }
+            check(at == b.charCount(), "all characters", width);
+        }
+    }
+}
+
 void testStrokeJoin(const std::shared_ptr<FontSet>& fonts) {
     const auto unset = render(fonts, "VA", 400, -1), miter = render(fonts, "VA", 400, BlockDraw::Miter);
     const auto round = render(fonts, "VA", 400, BlockDraw::Round), bevel = render(fonts, "VA", 400, BlockDraw::Bevel);
@@ -529,6 +622,7 @@ int main(int argc, char** argv) {
         arabic->setDefaultChain({"arabic"});
         testArabicSpacing(arabic);
     }
+    testAutoSpace(fonts);
     testStrokeJoin(fonts);
     testFontStyle(argv[1], argc > 4 ? argv[4] : nullptr);
     testAlign(fonts);
