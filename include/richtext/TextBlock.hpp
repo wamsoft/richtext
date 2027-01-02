@@ -70,12 +70,16 @@ public:
     bool addFont(const std::string& name, const std::string& path, int faceIndex = 0);
     /// メモリ上のフォントを登録する。複製せず共有するので、同じものを複数の組に渡せる
     bool addFont(const std::string& name, FontBytes bytes, int faceIndex = 0);
-    /// メモリ上のフォントを複製して登録する
+    /// メモリ上のフォントを複製して登録する。同じ内容を登録済みなら、複製せずそれを共有する
     bool addFont(const std::string& name, const void* data, size_t size, int faceIndex = 0);
     /// 太さと斜体を指定して登録する。同じ名前に重ねて登録でき、BlockStyle の fontWeight / italic に近い
     /// ものが選ばれる。addFont は太さ 400 の斜体でないものとして登録し、同じ名前の登録をすべて置き換える。
     /// 可変フォントなら軸を合わせる。そうでなければ、フォントをそのまま指定の太さ・斜体のものとして扱う
     bool addFontStyle(const std::string& name, const std::string& path, int faceIndex, int weight, bool italic);
+    /// 同じく、メモリ上のフォントを共有して登録する
+    bool addFontStyle(const std::string& name, FontBytes bytes, int faceIndex, int weight, bool italic);
+    /// 同じく、メモリ上のフォントを複製して登録する。同じ内容を登録済みなら、複製せずそれを共有する
+    bool addFontStyle(const std::string& name, const void* data, size_t size, int faceIndex, int weight, bool italic);
     /// その名前の登録をすべて消す
     bool removeFont(const std::string& name);
 

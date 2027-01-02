@@ -298,7 +298,26 @@ struct FontSet::Impl {
         std::mutex mutex;
         FontByteLoader loader;
         std::map<std::string, FontBytes> memory;    ///< 登録中のものだけ。開いた後は face が持つ
+        std::vector<std::weak_ptr<std::vector<uint8_t>>> copies;    ///< 複製して登録したもの
         uint64_t serial = 0;
+
+        /// 複製を作る。同じ内容の複製がまだ使われていれば、それを返す（太さ違いの登録で増やさない）
+        FontBytes copy(const void* data, size_t size) {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (size_t i = 0; i < copies.size();) {
+                auto bytes = copies[i].lock();
+                if (!bytes) {
+                    copies.erase(copies.begin() + i);
+                    continue;
+                }
+                if (bytes->size() == size && std::memcmp(bytes->data(), data, size) == 0) return bytes;
+                ++i;
+            }
+            const auto* p = static_cast<const uint8_t*>(data);
+            auto bytes = std::make_shared<std::vector<uint8_t>>(p, p + size);
+            copies.push_back(bytes);
+            return bytes;
+        }
     };
 
     FontManager manager;
@@ -326,6 +345,23 @@ struct FontSet::Impl {
             }
             return loader ? loader(path) : nullptr;
         });
+    }
+
+    /// メモリ上のフォントを、add(path) の間だけローダから引けるようにして登録する
+    template <typename F>
+    bool addBytes(const std::string& name, FontBytes bytes, F&& add) {
+        if (!bytes || bytes->empty() || backend) return false;
+        std::string path;
+        {
+            // ローダに渡るパスと重ならない名前で一時的に置く
+            std::lock_guard<std::mutex> lock(source->mutex);
+            path = std::string("\x01mem:") + std::to_string(++source->serial) + ":" + name;
+            source->memory[path] = std::move(bytes);
+        }
+        const bool ok = add(path);
+        std::lock_guard<std::mutex> lock(source->mutex);
+        source->memory.erase(path);
+        return ok;
     }
 
     std::shared_ptr<const State> current() const {
@@ -373,28 +409,12 @@ bool FontSet::addFont(const std::string& name, const std::string& path, int face
 }
 
 bool FontSet::addFont(const std::string& name, FontBytes bytes, int faceIndex) {
-    if (!bytes || bytes->empty() || impl_->backend) return false;
-    Impl::Source& src = *impl_->source;
-    std::string path;
-    {
-        // ローダに渡るパスと重ならない名前で一時的に置く
-        std::lock_guard<std::mutex> srcLock(src.mutex);
-        path = std::string("\x01mem:") + std::to_string(++src.serial) + ":" + name;
-        src.memory[path] = std::move(bytes);
-    }
-    const bool ok = impl_->manager.registerFont(path, name, faceIndex);
-    {
-        std::lock_guard<std::mutex> srcLock(src.mutex);
-        src.memory.erase(path);
-    }
-    impl_->publish([](Impl::State&) {});
-    return ok;
+    return impl_->addBytes(name, std::move(bytes), [&](const std::string& path) { return addFont(name, path, faceIndex); });
 }
 
 bool FontSet::addFont(const std::string& name, const void* data, size_t size, int faceIndex) {
-    if (!data || size == 0) return false;
-    const auto* p = static_cast<const uint8_t*>(data);
-    return addFont(name, std::make_shared<std::vector<uint8_t>>(p, p + size), faceIndex);
+    if (!data || size == 0 || impl_->backend) return false;
+    return addFont(name, impl_->source->copy(data, size), faceIndex);
 }
 
 bool FontSet::addFontStyle(const std::string& name, const std::string& path, int faceIndex,
@@ -403,6 +423,18 @@ bool FontSet::addFontStyle(const std::string& name, const std::string& path, int
     const bool ok = impl_->manager.registerFontStyle(path, name, w, italic, faceIndex);
     if (ok) impl_->publish([](Impl::State&) {});
     return ok;
+}
+
+bool FontSet::addFontStyle(const std::string& name, FontBytes bytes, int faceIndex, int weight, bool italic) {
+    return impl_->addBytes(name, std::move(bytes), [&](const std::string& path) {
+        return addFontStyle(name, path, faceIndex, weight, italic);
+    });
+}
+
+bool FontSet::addFontStyle(const std::string& name, const void* data, size_t size, int faceIndex,
+                           int weight, bool italic) {
+    if (!data || size == 0 || impl_->backend) return false;
+    return addFontStyle(name, impl_->source->copy(data, size), faceIndex, weight, italic);
 }
 
 bool FontSet::removeFont(const std::string& name) {

@@ -14,8 +14,26 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <cstdlib>
+#include <new>
 
 using namespace richtext;
+
+namespace {
+
+/// largeSize 以上の確保の回数（0 なら数えない）
+size_t largeSize = 0;
+int largeCount = 0;
+
+} // namespace
+
+void* operator new(size_t size) {
+    if (largeSize && size >= largeSize) ++largeCount;
+    if (void* p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -349,6 +367,30 @@ void testStrokeJoin(const std::shared_ptr<FontSet>& fonts) {
     check(round != miter && bevel != miter && round != bevel, "stroke joins differ");
 }
 
+/// メモリ上のフォントの太さ違い。複製は 1 つだけ
+void testFontDataStyle(const char* file) {
+    const auto bytes = loadFile(file);
+    check(bytes && !bytes->empty(), "font file");
+    if (!bytes) return;
+    auto byPath = FontSet::create(), byData = FontSet::create();
+    byPath->setLoader(loadFile);
+    for (auto& f : {byPath, byData}) f->setDefaultChain({"f"});
+    largeSize = bytes->size();
+    largeCount = 0;
+    for (int w : {400, 700}) check(byData->addFontStyle("f", bytes->data(), bytes->size(), 0, w, false), "register data");
+    check(largeCount == 1, "one copy for all weights", largeCount);
+    largeSize = 0;
+    for (int w : {400, 700}) check(byPath->addFontStyle("f", file, 0, w, false), "register path");
+    for (int w : {400, 700}) check(render(byData, "VA", w, -1) == render(byPath, "VA", w, -1), "data and path agree", w);
+    check(!byData->addFontStyle("f", nullptr, 0, 0, 400, false), "no data");
+    check(!byData->addFontStyle("f", "abc", 3, 0, 400, false), "broken data");
+    check(render(byData, "VA", 700, -1) == render(byPath, "VA", 700, -1), "failure keeps the fonts");
+    // 消したら複製も残らず、登録し直せる
+    check(byData->removeFont("f"), "remove");
+    check(byData->addFontStyle("f", bytes, 0, 700, false), "register shared bytes");
+    check(render(byData, "VA", 700, -1) == render(byPath, "VA", 700, -1), "shared bytes");
+}
+
 void testFontStyle(const char* path, const char* variable) {
     auto make = [](const char* file, std::vector<int> weights) {
         auto f = FontSet::create();
@@ -625,6 +667,8 @@ int main(int argc, char** argv) {
     testAutoSpace(fonts);
     testStrokeJoin(fonts);
     testFontStyle(argv[1], argc > 4 ? argv[4] : nullptr);
+    testFontDataStyle(argv[1]);
+    if (argc > 4) testFontDataStyle(argv[4]);
     testAlign(fonts);
     testScale(fonts);
     testMeasure(fonts);

@@ -61,6 +61,12 @@ public:
     int32_t RT_CALL addFontData(sv::Str name, const void* data, size_t size, int32_t faceIndex) override {
         return guarded(0, [&] { return int32_t(set->addFont(toString(name), data, size, faceIndex)); });
     }
+    int32_t RT_CALL addFontDataStyle(sv::Str name, const void* data, size_t size, int32_t faceIndex,
+                                     int32_t weight, int32_t italic) override {
+        return guarded(0, [&] {
+            return int32_t(set->addFontStyle(toString(name), data, size, faceIndex, weight, italic != 0));
+        });
+    }
     int32_t RT_CALL addCollection(sv::Str name, const sv::Str* names, uint32_t count) override {
         return guarded(0, [&] { return int32_t(set->addCollection(toString(name), toStrings(names, count))); });
     }

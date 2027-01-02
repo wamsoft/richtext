@@ -43,7 +43,7 @@
 
 namespace richtext { namespace service {
 
-const uint32_t VERSION = 1;
+const uint32_t VERSION = 2;
 
 enum Flags {
     FLAG_THREAD_SAFE = 1,   ///< どのスレッドからでも使える
@@ -203,6 +203,9 @@ public:
     virtual int32_t RT_CALL addFontStyle(Str name, Str key, int32_t faceIndex, int32_t weight, int32_t italic) = 0;
     /// メモリ上のフォントを複製して登録する。FLAG_FONT_DATA が無ければ 0
     virtual int32_t RT_CALL addFontData(Str name, const void* data, size_t size, int32_t faceIndex) = 0;
+    /// addFontData と同じものを、addFontStyle と同じ扱いで登録する。同じ内容を重ねて登録しても、複製は 1 つで済ませる
+    virtual int32_t RT_CALL addFontDataStyle(Str name, const void* data, size_t size, int32_t faceIndex,
+                                             int32_t weight, int32_t italic) = 0;
     /// フォント名の並びに名前を付ける
     virtual int32_t RT_CALL addCollection(Str name, const Str* names, uint32_t count) = 0;
     virtual int32_t RT_CALL removeFont(Str name) = 0;
